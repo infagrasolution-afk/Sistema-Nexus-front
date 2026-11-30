@@ -49,8 +49,10 @@ export interface PrintableSaleData {
 }
 
 /**
- * Imprime el Ticket para Impresora Térmica (80mm / 58mm) cumpliendo normativa SENIAT Venezuela
- * e incluyendo el Logo de la Empresa.
+ * Imprime el Recibo / Comprobante para Impresora Térmica (80mm / 58mm)
+ * con el Logo de la Empresa, usando tipografía TrueType y tablas para evitar
+ * sustitución de fuentes del driver térmico en Windows.
+ * (Los textos fiscales SENIAT y N° de Control se emiten únicamente en la Factura Digital).
  */
 export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any, widthMm: 80 | 58 = 80) {
   const win = window.open('', '_blank', `width=${widthMm === 80 ? 380 : 300},height=720`);
@@ -62,10 +64,9 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
 
   const companyName = (tenant?.name || 'EMPRESA S.A.').toUpperCase();
   const companyRif = (tenant?.tax_id || 'J-00000000-0').toUpperCase();
-  const companyAddress = tenant?.address || 'Domicilio Fiscal en Venezuela';
+  const companyAddress = tenant?.address || '';
   const companyPhone = tenant?.phone || '';
   const invNum = sale.invoiceNumber || String(sale.id).padStart(8, '0');
-  const ctrlNum = sale.controlNumber || `00-${String(sale.id).padStart(8, '0')}`;
   const dateStr = sale.createdAt ? new Date(sale.createdAt).toLocaleString('es-VE') : new Date().toLocaleString('es-VE');
   const rate = Number(sale.exchangeRate || 1);
   const isVes = sale.currency === 'LOCAL' || sale.currency === 'VES';
@@ -73,25 +74,28 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
   const sym = isVes ? 'Bs.' : '$';
 
   const logoHtml = tenant?.logo_url
-    ? `<div style="text-align:center;margin-bottom:6px;"><img src="${tenant.logo_url}" alt="Logo" style="max-width:140px;max-height:60px;object-fit:contain;" /></div>`
+    ? `<div class="center" style="margin-bottom:6px;"><img id="ticket-logo" src="${tenant.logo_url}" crossorigin="anonymous" alt="Logo" style="max-width:140px;max-height:60px;object-fit:contain;display:inline-block;" /></div>`
     : '';
 
   const itemsHtml = sale.items.map((item) => {
     const discFactor = 1 - Number(item.discount || 0) / 100;
     const unitVal = item.unitPrice * discFactor * mult;
     const lineTotal = item.quantity * unitVal;
-    const flag = item.taxExempt ? '(E)' : '(G)';
     const tierBadge = item.priceTier && item.priceTier > 1 ? ` [P${item.priceTier}]` : '';
     return `
-      <div style="margin-bottom:4px;">
-        <div style="display:flex;justify-content:space-between;font-weight:700;">
-          <span>${item.name.substring(0, 26)}${tierBadge} ${flag}</span>
-          <span>${sym}${lineTotal.toFixed(2)}</span>
-        </div>
-        <div style="font-size:10px;color:#333;">
+      <tr>
+        <td style="padding:3px 4px 0 0;font-weight:700;vertical-align:top;word-break:break-word;">
+          ${item.name.substring(0, 28)}${tierBadge}
+        </td>
+        <td style="padding:3px 0 0 4px;font-weight:700;text-align:right;white-space:nowrap;vertical-align:top;">
+          ${sym}${lineTotal.toFixed(2)}
+        </td>
+      </tr>
+      <tr>
+        <td colspan="2" style="padding:0 0 4px 0;font-size:10px;color:#333;">
           ${item.quantity} x ${sym}${unitVal.toFixed(2)}${item.discount ? ` (-${item.discount}%)` : ''}
-        </div>
-      </div>
+        </td>
+      </tr>
     `;
   }).join('');
 
@@ -107,71 +111,106 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
     <html>
       <head>
         <meta charset="utf-8" />
-        <title>Ticket Fiscal #${invNum}</title>
+        <title>Recibo #${invNum}</title>
         <style>
           @page { size: ${widthMm}mm auto; margin: 2mm; }
+          * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          html, body {
+            margin: 0;
+            padding: 0;
+            background: #fff;
+          }
           body {
-            font-family: 'Courier New', Courier, monospace;
+            font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
             width: ${widthMm - 6}mm;
             margin: 0 auto;
             padding: 4px;
             font-size: 11px;
+            line-height: 1.35;
             color: #000;
+          }
+          table {
+            width: 100%;
+            border-collapse: collapse;
           }
           .center { text-align: center; }
           .divider { border-top: 1px dashed #000; margin: 6px 0; }
-          .row { display: flex; justify-content: space-between; margin: 2px 0; }
           .bold { font-weight: 700; }
           .no-print { text-align: center; margin-bottom: 8px; }
-          @media print { .no-print { display: none; } }
+          @media print {
+            .no-print { display: none !important; }
+          }
         </style>
       </head>
       <body>
         <div class="no-print">
-          <button onclick="window.print()" style="padding:6px 12px;font-weight:bold;cursor:pointer;">🖨️ Imprimir Ticket (${widthMm}mm)</button>
+          <button onclick="window.print()" style="padding:6px 12px;font-weight:bold;cursor:pointer;">🖨️ Imprimir Recibo (${widthMm}mm)</button>
         </div>
         ${logoHtml}
         <div class="center bold" style="font-size:13px;">${companyName}</div>
         <div class="center bold">R.I.F.: ${companyRif}</div>
-        <div class="center" style="font-size:10px;">${companyAddress}</div>
+        ${companyAddress ? `<div class="center" style="font-size:10px;">${companyAddress}</div>` : ''}
         ${companyPhone ? `<div class="center" style="font-size:10px;">TELF: ${companyPhone}</div>` : ''}
         <div class="divider"></div>
-        <div class="bold">FACTURA N°: ${invNum}</div>
-        <div>N° CONTROL: ${ctrlNum}</div>
+        <div class="bold">RECIBO N°: ${invNum}</div>
         <div>FECHA: ${dateStr}</div>
         <div class="divider"></div>
-        <div><strong>RAZÓN SOCIAL:</strong> ${(sale.customer?.name || 'CONSUMIDOR FINAL').toUpperCase()}</div>
+        <div><strong>CLIENTE:</strong> ${(sale.customer?.name || 'CONSUMIDOR FINAL').toUpperCase()}</div>
         <div><strong>RIF / C.I.:</strong> ${(sale.customer?.tax_id || 'V-00000000-0').toUpperCase()}</div>
         ${sale.customer?.address ? `<div><strong>DIRECCIÓN:</strong> ${sale.customer.address}</div>` : ''}
         ${sale.customer?.phone ? `<div><strong>TELF:</strong> ${sale.customer.phone}</div>` : ''}
         <div class="divider"></div>
-        <div class="row bold">
-          <span>CANT x PRECIO / DESCRIPCIÓN</span>
-          <span>MONTO</span>
-        </div>
+        <table>
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:2px 0;font-size:10px;">CANT x PRECIO / DESCRIPCIÓN</th>
+              <th style="text-align:right;padding:2px 0;font-size:10px;white-space:nowrap;">MONTO</th>
+            </tr>
+          </thead>
+        </table>
         <div class="divider"></div>
-        ${itemsHtml}
+        <table>
+          <tbody>
+            ${itemsHtml}
+          </tbody>
+        </table>
         <div class="divider"></div>
-        ${exemptDisp > 0 ? `<div class="row"><span>Monto Exento (E):</span><span>${sym}${exemptDisp.toFixed(2)}</span></div>` : ''}
-        <div class="row"><span>Base Imponible (G 16%):</span><span>${sym}${subtotalDisp.toFixed(2)}</span></div>
-        <div class="row"><span>I.V.A. Alícuota General (16%):</span><span>${sym}${taxDisp.toFixed(2)}</span></div>
-        ${igtfDisp > 0.001 ? `<div class="row"><span>I.G.T.F. Pagos Divisas (3%):</span><span>${sym}${igtfDisp.toFixed(2)}</span></div>` : ''}
+        <table>
+          ${exemptDisp > 0 ? `<tr><td>Monto Exento:</td><td style="text-align:right;white-space:nowrap;">${sym}${exemptDisp.toFixed(2)}</td></tr>` : ''}
+          <tr><td>Subtotal:</td><td style="text-align:right;white-space:nowrap;">${sym}${subtotalDisp.toFixed(2)}</td></tr>
+          ${taxDisp > 0.001 ? `<tr><td>I.V.A. (16%):</td><td style="text-align:right;white-space:nowrap;">${sym}${taxDisp.toFixed(2)}</td></tr>` : ''}
+          ${igtfDisp > 0.001 ? `<tr><td>I.G.T.F. (3%):</td><td style="text-align:right;white-space:nowrap;">${sym}${igtfDisp.toFixed(2)}</td></tr>` : ''}
+        </table>
         <div class="divider"></div>
-        <div class="row bold" style="font-size:13px;">
-          <span>TOTAL FACTURA:</span>
-          <span>${sym}${totalDisp.toFixed(2)}</span>
-        </div>
-        <div class="row bold" style="font-size:11px;margin-top:4px;">
-          <span>EQUIVALENTE EN BOLÍVARES:</span>
-          <span>Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        </div>
-        <div style="font-size:10px;text-align:right;">Tasa Oficial BCV: Bs. ${rate.toFixed(2)} / USD</div>
+        <table>
+          <tr class="bold" style="font-size:13px;">
+            <td>TOTAL A PAGAR:</td>
+            <td style="text-align:right;white-space:nowrap;">${sym}${totalDisp.toFixed(2)}</td>
+          </tr>
+          <tr class="bold" style="font-size:11px;">
+            <td style="padding-top:4px;">EQUIVALENTE EN BOLÍVARES:</td>
+            <td style="padding-top:4px;text-align:right;white-space:nowrap;">Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          </tr>
+        </table>
+        <div style="font-size:10px;text-align:right;margin-top:2px;">Tasa BCV: Bs. ${rate.toFixed(2)} / USD</div>
         <div class="divider"></div>
-        <div class="center bold" style="font-size:10px;">DOCUMENTO FISCAL EMITIDO CONFORME AL SENIAT</div>
-        <div class="center" style="font-size:9px;">Providencias SNAT/2011/00071 y SNAT/2014/0032</div>
         <div class="center" style="font-size:10px;margin-top:4px;">¡Gracias por su compra!</div>
         <script>
-          window.onload = function() { setTimeout(function() { window.print(); }, 250); };
+          function triggerPrintWhenReady() {
+            var img = document.getElementById('ticket-logo');
+            if (img && !img.complete) {
+              img.onload = function() { setTimeout(function() { window.print(); }, 200); };
+              img.onerror = function() { setTimeout(function() { window.print(); }, 200); };
+              setTimeout(function() { window.print(); }, 1800);
+            } else {
+              setTimeout(function() { window.print(); }, 250);
+            }
+          }
+          window.onload = triggerPrintWhenReady;
         </script>
       </body>
     </html>
