@@ -49,62 +49,60 @@ export interface PrintableSaleData {
 }
 
 /**
- * Imprime el Recibo / Comprobante para Impresora Térmica (80mm / 58mm)
- * con el Logo de la Empresa, usando tipografía TrueType y tablas para evitar
- * sustitución de fuentes del driver térmico en Windows.
- * (Los textos fiscales SENIAT y N° de Control se emiten únicamente en la Factura Digital).
+ * Imprime el Recibo / Comprobante para Impresora Térmica (80mm / 58mm) renderizado
+ * directamente en HTML5 <canvas> (mapa de bits a 203 DPI: 576px / 384px) para que
+ * el driver térmico en Windows imprima exactamente igual que en pantalla, sin
+ * sustitución de fuentes ni caracteres corruptos, y sin textos fiscales SENIAT.
  */
 export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any, widthMm: 80 | 58 = 80) {
-  const win = window.open('', '_blank', `width=${widthMm === 80 ? 380 : 300},height=720`);
+  const win = window.open('', '_blank', `width=${widthMm === 80 ? 400 : 320},height=760`);
   if (!win) {
-    // Fallback al endpoint PDF del backend si el bloqueador impide ventana emergente secundaria
     window.open(`${api.defaults.baseURL}/sales/${sale.id}/ticket`, '_blank');
     return;
   }
 
-  const companyName = (tenant?.name || 'EMPRESA S.A.').toUpperCase();
-  const companyRif = (tenant?.tax_id || 'J-00000000-0').toUpperCase();
-  const companyAddress = tenant?.address || '';
-  const companyPhone = tenant?.phone || '';
-  const invNum = sale.invoiceNumber || String(sale.id).padStart(8, '0');
-  const dateStr = sale.createdAt ? new Date(sale.createdAt).toLocaleString('es-VE') : new Date().toLocaleString('es-VE');
   const rate = Number(sale.exchangeRate || 1);
   const isVes = sale.currency === 'LOCAL' || sale.currency === 'VES';
   const mult = isVes ? rate : 1;
   const sym = isVes ? 'Bs.' : '$';
+  const invNum = sale.invoiceNumber || String(sale.id).padStart(8, '0');
+  const dateStr = sale.createdAt ? new Date(sale.createdAt).toLocaleString('es-VE') : new Date().toLocaleString('es-VE');
 
-  const logoHtml = tenant?.logo_url
-    ? `<div class="center" style="margin-bottom:6px;"><img id="ticket-logo" src="${tenant.logo_url}" crossorigin="anonymous" alt="Logo" style="max-width:140px;max-height:60px;object-fit:contain;display:inline-block;" /></div>`
-    : '';
+  const payload = {
+    widthMm,
+    canvasWidth: widthMm === 80 ? 576 : 384,
+    logoUrl: tenant?.logo_url || '',
+    companyName: (tenant?.name || 'EMPRESA S.A.').toUpperCase(),
+    companyRif: (tenant?.tax_id || 'J-00000000-0').toUpperCase(),
+    companyAddress: tenant?.address || '',
+    companyPhone: tenant?.phone || '',
+    invNum,
+    dateStr,
+    customerName: (sale.customer?.name || 'CONSUMIDOR FINAL').toUpperCase(),
+    customerRif: (sale.customer?.tax_id || 'V-00000000-0').toUpperCase(),
+    customerAddress: sale.customer?.address || '',
+    customerPhone: sale.customer?.phone || '',
+    items: sale.items.map((item) => {
+      const discFactor = 1 - Number(item.discount || 0) / 100;
+      const unitVal = item.unitPrice * discFactor * mult;
+      const lineTotal = item.quantity * unitVal;
+      const tierBadge = item.priceTier && item.priceTier > 1 ? ` [P${item.priceTier}]` : '';
+      return {
+        title: `${item.name}${tierBadge}`,
+        detail: `${item.quantity} x ${sym}${unitVal.toFixed(2)}${item.discount ? ` (-${item.discount}%)` : ''}`,
+        total: `${sym}${lineTotal.toFixed(2)}`,
+      };
+    }),
+    exemptStr: (sale.exemptUsd || 0) * mult > 0 ? `${sym}${((sale.exemptUsd || 0) * mult).toFixed(2)}` : '',
+    subtotalStr: `${sym}${(sale.subtotalUsd * mult).toFixed(2)}`,
+    taxStr: sale.taxUsd * mult > 0.001 ? `${sym}${(sale.taxUsd * mult).toFixed(2)}` : '',
+    igtfStr: sale.igtfUsd * mult > 0.001 ? `${sym}${(sale.igtfUsd * mult).toFixed(2)}` : '',
+    totalStr: `${sym}${(sale.totalUsd * mult).toFixed(2)}`,
+    totalBsStr: `Bs. ${(sale.totalUsd * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+    rateStr: `Tasa BCV: Bs. ${rate.toFixed(2)} / USD`,
+  };
 
-  const itemsHtml = sale.items.map((item) => {
-    const discFactor = 1 - Number(item.discount || 0) / 100;
-    const unitVal = item.unitPrice * discFactor * mult;
-    const lineTotal = item.quantity * unitVal;
-    const tierBadge = item.priceTier && item.priceTier > 1 ? ` [P${item.priceTier}]` : '';
-    return `
-      <tr>
-        <td style="padding:3px 4px 0 0;font-weight:700;vertical-align:top;word-break:break-word;">
-          ${item.name.substring(0, 28)}${tierBadge}
-        </td>
-        <td style="padding:3px 0 0 4px;font-weight:700;text-align:right;white-space:nowrap;vertical-align:top;">
-          ${sym}${lineTotal.toFixed(2)}
-        </td>
-      </tr>
-      <tr>
-        <td colspan="2" style="padding:0 0 4px 0;font-size:10px;color:#333;">
-          ${item.quantity} x ${sym}${unitVal.toFixed(2)}${item.discount ? ` (-${item.discount}%)` : ''}
-        </td>
-      </tr>
-    `;
-  }).join('');
-
-  const subtotalDisp = sale.subtotalUsd * mult;
-  const exemptDisp = (sale.exemptUsd || 0) * mult;
-  const taxDisp = sale.taxUsd * mult;
-  const igtfDisp = sale.igtfUsd * mult;
-  const totalDisp = sale.totalUsd * mult;
-  const totalBs = sale.totalUsd * rate;
+  const payloadJson = JSON.stringify(payload).replace(/</g, '\\u003c');
 
   win.document.write(`
     <!DOCTYPE html>
@@ -113,104 +111,293 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
         <meta charset="utf-8" />
         <title>Recibo #${invNum}</title>
         <style>
-          @page { size: ${widthMm}mm auto; margin: 2mm; }
-          * {
-            box-sizing: border-box;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
+          @page { size: ${widthMm}mm auto; margin: 1mm; }
+          * { box-sizing: border-box; }
           html, body {
             margin: 0;
             padding: 0;
+            background: #f1f5f9;
+            font-family: 'Segoe UI', Arial, sans-serif;
+          }
+          .no-print {
+            text-align: center;
+            padding: 10px 8px;
             background: #fff;
+            border-bottom: 1px solid #e2e8f0;
+            position: sticky;
+            top: 0;
           }
-          body {
-            font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
-            width: ${widthMm - 6}mm;
-            margin: 0 auto;
-            padding: 4px;
-            font-size: 11px;
-            line-height: 1.35;
-            color: #000;
+          .ticket-wrap {
+            width: ${widthMm - 4}mm;
+            margin: 8px auto;
+            background: #fff;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.08);
           }
-          table {
+          #ticket-canvas, #ticket-img {
             width: 100%;
-            border-collapse: collapse;
+            height: auto;
+            display: block;
           }
-          .center { text-align: center; }
-          .divider { border-top: 1px dashed #000; margin: 6px 0; }
-          .bold { font-weight: 700; }
-          .no-print { text-align: center; margin-bottom: 8px; }
           @media print {
+            html, body { background: #fff !important; }
             .no-print { display: none !important; }
+            .ticket-wrap {
+              width: ${widthMm - 4}mm;
+              margin: 0;
+              box-shadow: none;
+            }
           }
         </style>
       </head>
       <body>
         <div class="no-print">
-          <button onclick="window.print()" style="padding:6px 12px;font-weight:bold;cursor:pointer;">🖨️ Imprimir Recibo (${widthMm}mm)</button>
+          <button onclick="window.print()" style="padding:8px 16px;font-weight:700;cursor:pointer;border-radius:8px;border:1px solid #cbd5e1;background:#fff;">
+            🖨️ Imprimir Recibo (${widthMm}mm)
+          </button>
         </div>
-        ${logoHtml}
-        <div class="center bold" style="font-size:13px;">${companyName}</div>
-        <div class="center bold">R.I.F.: ${companyRif}</div>
-        ${companyAddress ? `<div class="center" style="font-size:10px;">${companyAddress}</div>` : ''}
-        ${companyPhone ? `<div class="center" style="font-size:10px;">TELF: ${companyPhone}</div>` : ''}
-        <div class="divider"></div>
-        <div class="bold">RECIBO N°: ${invNum}</div>
-        <div>FECHA: ${dateStr}</div>
-        <div class="divider"></div>
-        <div><strong>CLIENTE:</strong> ${(sale.customer?.name || 'CONSUMIDOR FINAL').toUpperCase()}</div>
-        <div><strong>RIF / C.I.:</strong> ${(sale.customer?.tax_id || 'V-00000000-0').toUpperCase()}</div>
-        ${sale.customer?.address ? `<div><strong>DIRECCIÓN:</strong> ${sale.customer.address}</div>` : ''}
-        ${sale.customer?.phone ? `<div><strong>TELF:</strong> ${sale.customer.phone}</div>` : ''}
-        <div class="divider"></div>
-        <table>
-          <thead>
-            <tr>
-              <th style="text-align:left;padding:2px 0;font-size:10px;">CANT x PRECIO / DESCRIPCIÓN</th>
-              <th style="text-align:right;padding:2px 0;font-size:10px;white-space:nowrap;">MONTO</th>
-            </tr>
-          </thead>
-        </table>
-        <div class="divider"></div>
-        <table>
-          <tbody>
-            ${itemsHtml}
-          </tbody>
-        </table>
-        <div class="divider"></div>
-        <table>
-          ${exemptDisp > 0 ? `<tr><td>Monto Exento:</td><td style="text-align:right;white-space:nowrap;">${sym}${exemptDisp.toFixed(2)}</td></tr>` : ''}
-          <tr><td>Subtotal:</td><td style="text-align:right;white-space:nowrap;">${sym}${subtotalDisp.toFixed(2)}</td></tr>
-          ${taxDisp > 0.001 ? `<tr><td>I.V.A. (16%):</td><td style="text-align:right;white-space:nowrap;">${sym}${taxDisp.toFixed(2)}</td></tr>` : ''}
-          ${igtfDisp > 0.001 ? `<tr><td>I.G.T.F. (3%):</td><td style="text-align:right;white-space:nowrap;">${sym}${igtfDisp.toFixed(2)}</td></tr>` : ''}
-        </table>
-        <div class="divider"></div>
-        <table>
-          <tr class="bold" style="font-size:13px;">
-            <td>TOTAL A PAGAR:</td>
-            <td style="text-align:right;white-space:nowrap;">${sym}${totalDisp.toFixed(2)}</td>
-          </tr>
-          <tr class="bold" style="font-size:11px;">
-            <td style="padding-top:4px;">EQUIVALENTE EN BOLÍVARES:</td>
-            <td style="padding-top:4px;text-align:right;white-space:nowrap;">Bs. ${totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-          </tr>
-        </table>
-        <div style="font-size:10px;text-align:right;margin-top:2px;">Tasa BCV: Bs. ${rate.toFixed(2)} / USD</div>
-        <div class="divider"></div>
-        <div class="center" style="font-size:10px;margin-top:4px;">¡Gracias por su compra!</div>
+        <div class="ticket-wrap">
+          <canvas id="ticket-canvas"></canvas>
+          <img id="ticket-img" style="display:none;" alt="Recibo" />
+        </div>
         <script>
-          function triggerPrintWhenReady() {
-            var img = document.getElementById('ticket-logo');
-            if (img && !img.complete) {
-              img.onload = function() { setTimeout(function() { window.print(); }, 200); };
-              img.onerror = function() { setTimeout(function() { window.print(); }, 200); };
-              setTimeout(function() { window.print(); }, 1800);
-            } else {
-              setTimeout(function() { window.print(); }, 250);
+          const DATA = ${payloadJson};
+
+          function wrapLines(ctx, text, maxWidth) {
+            if (!text) return [];
+            const words = String(text).trim().split(' ').filter(Boolean);
+            const lines = [];
+            let cur = '';
+            for (const w of words) {
+              const test = cur ? cur + ' ' + w : w;
+              if (ctx.measureText(test).width > maxWidth && cur) {
+                lines.push(cur);
+                cur = w;
+              } else {
+                cur = test;
+              }
             }
+            if (cur) lines.push(cur);
+            return lines;
           }
-          window.onload = triggerPrintWhenReady;
+
+          function drawTicket(logoImg) {
+            const W = DATA.canvasWidth;
+            const PAD = Math.round(W * 0.04);
+            const INNER = W - PAD * 2;
+            const SCALE = W / 576;
+            const fs = (px) => Math.max(12, Math.round(px * SCALE));
+            const FONT = '"Segoe UI", Arial, Helvetica, sans-serif';
+
+            const measureCanvas = document.createElement('canvas');
+            measureCanvas.width = W;
+            const mctx = measureCanvas.getContext('2d');
+
+            // Primera pasada: calcular altura total exacta
+            const ops = [];
+            let y = Math.round(16 * SCALE);
+
+            if (logoImg && logoImg.naturalWidth > 0) {
+              const maxLogoW = Math.round(W * 0.48);
+              const maxLogoH = Math.round(115 * SCALE);
+              const ratio = Math.min(maxLogoW / logoImg.naturalWidth, maxLogoH / logoImg.naturalHeight);
+              const lw = Math.round(logoImg.naturalWidth * ratio);
+              const lh = Math.round(logoImg.naturalHeight * ratio);
+              const logoY = y;
+              ops.push((ctx) => ctx.drawImage(logoImg, Math.round((W - lw) / 2), logoY, lw, lh));
+              y += lh + Math.round(12 * SCALE);
+            }
+
+            const pushCentered = (text, sizePx, bold, gapAfter) => {
+              mctx.font = (bold ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+              const lines = wrapLines(mctx, text, INNER);
+              const lh = Math.round(sizePx * 1.32);
+              for (const line of lines) {
+                const cy = y + sizePx;
+                ops.push((ctx) => {
+                  ctx.font = (bold ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+                  ctx.fillStyle = '#000';
+                  ctx.textAlign = 'center';
+                  ctx.fillText(line, W / 2, cy, INNER);
+                });
+                y += lh;
+              }
+              y += Math.round((gapAfter || 0) * SCALE);
+            };
+
+            const pushLeft = (label, value, sizePx, boldVal) => {
+              mctx.font = (boldVal ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+              const full = label ? label + ' ' + value : value;
+              const lines = wrapLines(mctx, full, INNER);
+              const lh = Math.round(sizePx * 1.35);
+              for (let idx = 0; idx < lines.length; idx++) {
+                const line = lines[idx];
+                const cy = y + sizePx;
+                ops.push((ctx) => {
+                  ctx.fillStyle = '#000';
+                  ctx.textAlign = 'left';
+                  if (idx === 0 && label) {
+                    ctx.font = '700 ' + sizePx + 'px ' + FONT;
+                    ctx.fillText(label, PAD, cy);
+                    const lw = ctx.measureText(label + ' ').width;
+                    ctx.font = (boldVal ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+                    ctx.fillText(line.slice(label.length).trimStart(), PAD + lw, cy);
+                  } else {
+                    ctx.font = (boldVal ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+                    ctx.fillText(line, PAD, cy);
+                  }
+                });
+                y += lh;
+              }
+            };
+
+            const pushDivider = () => {
+              y += Math.round(6 * SCALE);
+              const dy = y;
+              ops.push((ctx) => {
+                ctx.save();
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = Math.max(1.5, Math.round(1.5 * SCALE));
+                ctx.setLineDash([Math.round(7 * SCALE), Math.round(5 * SCALE)]);
+                ctx.beginPath();
+                ctx.moveTo(PAD, dy);
+                ctx.lineTo(W - PAD, dy);
+                ctx.stroke();
+                ctx.restore();
+              });
+              y += Math.round(10 * SCALE);
+            };
+
+            const pushRow = (leftText, rightText, sizePx, bold, color) => {
+              const cy = y + sizePx;
+              ops.push((ctx) => {
+                ctx.font = (bold ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+                ctx.fillStyle = color || '#000';
+                ctx.textAlign = 'left';
+                ctx.fillText(leftText, PAD, cy);
+                ctx.textAlign = 'right';
+                ctx.fillText(rightText, W - PAD, cy);
+              });
+              y += Math.round(sizePx * 1.4);
+            };
+
+            pushCentered(DATA.companyName, fs(24), true, 2);
+            pushCentered('R.I.F.: ' + DATA.companyRif, fs(20), true, 2);
+            if (DATA.companyAddress) pushCentered(DATA.companyAddress, fs(17), false, 2);
+            if (DATA.companyPhone) pushCentered('TELF: ' + DATA.companyPhone, fs(17), false, 2);
+
+            pushDivider();
+            pushLeft('RECIBO N°:', DATA.invNum, fs(20), true);
+            pushLeft('FECHA:', DATA.dateStr, fs(18), false);
+
+            pushDivider();
+            pushLeft('CLIENTE:', DATA.customerName, fs(18), false);
+            pushLeft('RIF / C.I.:', DATA.customerRif, fs(18), false);
+            if (DATA.customerAddress) pushLeft('DIRECCIÓN:', DATA.customerAddress, fs(17), false);
+            if (DATA.customerPhone) pushLeft('TELF:', DATA.customerPhone, fs(17), false);
+
+            pushDivider();
+            pushRow('CANT x PRECIO / DESCRIPCIÓN', 'MONTO', fs(17), true);
+            pushDivider();
+
+            for (const item of DATA.items) {
+              mctx.font = '700 ' + fs(19) + 'px ' + FONT;
+              const rightW = mctx.measureText(item.total).width + Math.round(14 * SCALE);
+              const titleLines = wrapLines(mctx, item.title, INNER - rightW);
+              const lh = Math.round(fs(19) * 1.3);
+              for (let idx = 0; idx < titleLines.length; idx++) {
+                const line = titleLines[idx];
+                const cy = y + fs(19);
+                ops.push((ctx) => {
+                  ctx.font = '700 ' + fs(19) + 'px ' + FONT;
+                  ctx.fillStyle = '#000';
+                  ctx.textAlign = 'left';
+                  ctx.fillText(line, PAD, cy);
+                  if (idx === 0) {
+                    ctx.textAlign = 'right';
+                    ctx.fillText(item.total, W - PAD, cy);
+                  }
+                });
+                y += lh;
+              }
+              const detailCy = y + fs(16);
+              ops.push((ctx) => {
+                ctx.font = '400 ' + fs(16) + 'px ' + FONT;
+                ctx.fillStyle = '#333';
+                ctx.textAlign = 'left';
+                ctx.fillText(item.detail, PAD, detailCy);
+              });
+              y += Math.round(fs(16) * 1.45);
+            }
+
+            pushDivider();
+            if (DATA.exemptStr) pushRow('Monto Exento:', DATA.exemptStr, fs(18), false);
+            pushRow('Subtotal:', DATA.subtotalStr, fs(18), false);
+            if (DATA.taxStr) pushRow('I.V.A. (16%):', DATA.taxStr, fs(18), false);
+            if (DATA.igtfStr) pushRow('I.G.T.F. (3%):', DATA.igtfStr, fs(18), false);
+
+            pushDivider();
+            pushRow('TOTAL A PAGAR:', DATA.totalStr, fs(24), true);
+            y += Math.round(4 * SCALE);
+            pushRow('TOTAL EN BOLÍVARES:', DATA.totalBsStr, fs(19), true);
+
+            const rateCy = y + fs(16);
+            ops.push((ctx) => {
+              ctx.font = '400 ' + fs(16) + 'px ' + FONT;
+              ctx.fillStyle = '#222';
+              ctx.textAlign = 'right';
+              ctx.fillText(DATA.rateStr, W - PAD, rateCy);
+            });
+            y += Math.round(fs(16) * 1.5);
+
+            pushDivider();
+            pushCentered('¡Gracias por su compra!', fs(18), false, 10);
+
+            const canvas = document.getElementById('ticket-canvas');
+            canvas.width = W;
+            canvas.height = y + Math.round(14 * SCALE);
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            for (const op of ops) op(ctx);
+
+            // Si el navegador permite exportar a PNG (sin bloqueo CORS), mostramos <img> nítido; si no, imprimimos el <canvas> directo
+            try {
+              const dataUrl = canvas.toDataURL('image/png');
+              const imgEl = document.getElementById('ticket-img');
+              imgEl.src = dataUrl;
+              imgEl.style.display = 'block';
+              canvas.style.display = 'none';
+            } catch (e) {}
+
+            setTimeout(() => window.print(), 250);
+          }
+
+          window.onload = function() {
+            if (!DATA.logoUrl) {
+              drawTicket(null);
+              return;
+            }
+            const img = new Image();
+            if (!DATA.logoUrl.startsWith('data:')) {
+              img.crossOrigin = 'anonymous';
+            }
+            let done = false;
+            const finish = (loadedImg) => {
+              if (done) return;
+              done = true;
+              drawTicket(loadedImg);
+            };
+            img.onload = () => finish(img);
+            img.onerror = () => {
+              // Reintentar sin crossOrigin para poder dibujarlo aunque sea directo en <canvas>
+              const fallback = new Image();
+              fallback.onload = () => finish(fallback);
+              fallback.onerror = () => finish(null);
+              fallback.src = DATA.logoUrl;
+            };
+            setTimeout(() => finish(null), 2000);
+            img.src = DATA.logoUrl;
+          };
         </script>
       </body>
     </html>
