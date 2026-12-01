@@ -210,7 +210,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             }
 
             const pushCentered = (text, sizePx, bold, gapAfter) => {
-              const weight = bold ? '800 ' : '600 ';
+              const weight = bold ? '700 ' : '500 ';
               mctx.font = weight + sizePx + 'px ' + FONT;
               const lines = wrapLines(mctx, text, INNER);
               const lh = Math.round(sizePx * 1.32);
@@ -228,7 +228,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             };
 
             const pushLeft = (label, value, sizePx, boldVal) => {
-              const valWeight = boldVal ? '800 ' : '600 ';
+              const valWeight = boldVal ? '700 ' : '500 ';
               mctx.font = valWeight + sizePx + 'px ' + FONT;
               const full = label ? label + ' ' + value : value;
               const lines = wrapLines(mctx, full, INNER);
@@ -240,7 +240,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
                   ctx.fillStyle = '#000000';
                   ctx.textAlign = 'left';
                   if (idx === 0 && label) {
-                    ctx.font = '800 ' + sizePx + 'px ' + FONT;
+                    ctx.font = '700 ' + sizePx + 'px ' + FONT;
                     ctx.fillText(label, PAD, cy);
                     const lw = ctx.measureText(label + ' ').width;
                     ctx.font = valWeight + sizePx + 'px ' + FONT;
@@ -272,7 +272,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             };
 
             const pushRow = (leftText, rightText, sizePx, bold, color) => {
-              const weight = bold ? '800 ' : '600 ';
+              const weight = bold ? '700 ' : '500 ';
               const cy = y + sizePx;
               ops.push((ctx) => {
                 ctx.font = weight + sizePx + 'px ' + FONT;
@@ -305,7 +305,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             pushDivider();
 
             for (const item of DATA.items) {
-              mctx.font = '800 ' + fs(21) + 'px ' + FONT;
+              mctx.font = '700 ' + fs(21) + 'px ' + FONT;
               const rightW = mctx.measureText(item.total).width + Math.round(14 * SCALE);
               const titleLines = wrapLines(mctx, item.title, INNER - rightW);
               const lh = Math.round(fs(21) * 1.3);
@@ -313,7 +313,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
                 const line = titleLines[idx];
                 const cy = y + fs(21);
                 ops.push((ctx) => {
-                  ctx.font = '800 ' + fs(21) + 'px ' + FONT;
+                  ctx.font = '700 ' + fs(21) + 'px ' + FONT;
                   ctx.fillStyle = '#000000';
                   ctx.textAlign = 'left';
                   ctx.fillText(line, PAD, cy);
@@ -326,7 +326,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
               }
               const detailCy = y + fs(19);
               ops.push((ctx) => {
-                ctx.font = '600 ' + fs(19) + 'px ' + FONT;
+                ctx.font = '500 ' + fs(19) + 'px ' + FONT;
                 ctx.fillStyle = '#000000';
                 ctx.textAlign = 'left';
                 ctx.fillText(item.detail, PAD, detailCy);
@@ -347,7 +347,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
 
             const rateCy = y + fs(19);
             ops.push((ctx) => {
-              ctx.font = '600 ' + fs(19) + 'px ' + FONT;
+              ctx.font = '500 ' + fs(19) + 'px ' + FONT;
               ctx.fillStyle = '#000000';
               ctx.textAlign = 'right';
               ctx.fillText(DATA.rateStr, W - PAD, rateCy);
