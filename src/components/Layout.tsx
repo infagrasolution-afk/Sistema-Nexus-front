@@ -277,8 +277,22 @@ export default function Layout() {
     enabled: !!user,
   });
 
-  // Inactivity monitor
+  // Inactivity monitor (los roles de Ventas/Caja/POS permanecen activos indefinidamente sin cierre por inactividad)
   useEffect(() => {
+    const roleName = (user?.role?.name || '').toLowerCase();
+    const isSalesRole =
+      !user?.is_superuser &&
+      !user?.is_tenant_admin &&
+      (roleName.includes('venta') ||
+        roleName.includes('sales') ||
+        roleName.includes('cajer') ||
+        roleName.includes('vendedor') ||
+        roleName.includes('pos'));
+
+    if (isSalesRole) {
+      return;
+    }
+
     let timeoutId: any;
     const timeoutMinutes = tenantData?.settings?.session_timeout || 30;
     const INACTIVITY_LIMIT = timeoutMinutes * 60 * 1000;
@@ -304,7 +318,7 @@ export default function Layout() {
       window.removeEventListener('click', resetTimer);
       window.removeEventListener('scroll', resetTimer);
     };
-  }, [tenantData?.settings?.session_timeout]);
+  }, [tenantData?.settings?.session_timeout, user?.role?.name, user?.is_superuser, user?.is_tenant_admin]);
 
   const getLicenseWarning = () => {
     if (

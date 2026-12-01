@@ -22,6 +22,11 @@ export interface User {
   modules?: string;
   username?: string;
   role_id?: number;
+  role?: {
+    id?: number;
+    name?: string;
+    permissions?: string[];
+  } | null;
 }
 
 export interface CashSession {
