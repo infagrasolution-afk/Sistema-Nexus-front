@@ -196,6 +196,7 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             const ops = [];
             let y = Math.round(16 * SCALE);
 
+            let logoBottomY = 0;
             if (logoImg && logoImg.naturalWidth > 0) {
               const maxLogoW = Math.round(W * 0.48);
               const maxLogoH = Math.round(115 * SCALE);
@@ -205,17 +206,19 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
               const logoY = y;
               ops.push((ctx) => ctx.drawImage(logoImg, Math.round((W - lw) / 2), logoY, lw, lh));
               y += lh + Math.round(12 * SCALE);
+              logoBottomY = y;
             }
 
             const pushCentered = (text, sizePx, bold, gapAfter) => {
-              mctx.font = (bold ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+              const weight = bold ? '800 ' : '600 ';
+              mctx.font = weight + sizePx + 'px ' + FONT;
               const lines = wrapLines(mctx, text, INNER);
               const lh = Math.round(sizePx * 1.32);
               for (const line of lines) {
                 const cy = y + sizePx;
                 ops.push((ctx) => {
-                  ctx.font = (bold ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
-                  ctx.fillStyle = '#000';
+                  ctx.font = weight + sizePx + 'px ' + FONT;
+                  ctx.fillStyle = '#000000';
                   ctx.textAlign = 'center';
                   ctx.fillText(line, W / 2, cy, INNER);
                 });
@@ -225,7 +228,8 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             };
 
             const pushLeft = (label, value, sizePx, boldVal) => {
-              mctx.font = (boldVal ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+              const valWeight = boldVal ? '800 ' : '600 ';
+              mctx.font = valWeight + sizePx + 'px ' + FONT;
               const full = label ? label + ' ' + value : value;
               const lines = wrapLines(mctx, full, INNER);
               const lh = Math.round(sizePx * 1.35);
@@ -233,16 +237,16 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
                 const line = lines[idx];
                 const cy = y + sizePx;
                 ops.push((ctx) => {
-                  ctx.fillStyle = '#000';
+                  ctx.fillStyle = '#000000';
                   ctx.textAlign = 'left';
                   if (idx === 0 && label) {
-                    ctx.font = '700 ' + sizePx + 'px ' + FONT;
+                    ctx.font = '800 ' + sizePx + 'px ' + FONT;
                     ctx.fillText(label, PAD, cy);
                     const lw = ctx.measureText(label + ' ').width;
-                    ctx.font = (boldVal ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+                    ctx.font = valWeight + sizePx + 'px ' + FONT;
                     ctx.fillText(line.slice(label.length).trimStart(), PAD + lw, cy);
                   } else {
-                    ctx.font = (boldVal ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
+                    ctx.font = valWeight + sizePx + 'px ' + FONT;
                     ctx.fillText(line, PAD, cy);
                   }
                 });
@@ -255,61 +259,62 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
               const dy = y;
               ops.push((ctx) => {
                 ctx.save();
-                ctx.strokeStyle = '#000';
-                ctx.lineWidth = Math.max(1.5, Math.round(1.5 * SCALE));
-                ctx.setLineDash([Math.round(7 * SCALE), Math.round(5 * SCALE)]);
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = Math.max(2, Math.round(2.5 * SCALE));
+                ctx.setLineDash([Math.round(8 * SCALE), Math.round(5 * SCALE)]);
                 ctx.beginPath();
                 ctx.moveTo(PAD, dy);
                 ctx.lineTo(W - PAD, dy);
                 ctx.stroke();
                 ctx.restore();
               });
-              y += Math.round(10 * SCALE);
+              y += Math.round(11 * SCALE);
             };
 
             const pushRow = (leftText, rightText, sizePx, bold, color) => {
+              const weight = bold ? '800 ' : '600 ';
               const cy = y + sizePx;
               ops.push((ctx) => {
-                ctx.font = (bold ? '700 ' : '400 ') + sizePx + 'px ' + FONT;
-                ctx.fillStyle = color || '#000';
+                ctx.font = weight + sizePx + 'px ' + FONT;
+                ctx.fillStyle = color || '#000000';
                 ctx.textAlign = 'left';
                 ctx.fillText(leftText, PAD, cy);
                 ctx.textAlign = 'right';
                 ctx.fillText(rightText, W - PAD, cy);
               });
-              y += Math.round(sizePx * 1.4);
+              y += Math.round(sizePx * 1.42);
             };
 
-            pushCentered(DATA.companyName, fs(24), true, 2);
-            pushCentered('R.I.F.: ' + DATA.companyRif, fs(20), true, 2);
-            if (DATA.companyAddress) pushCentered(DATA.companyAddress, fs(17), false, 2);
-            if (DATA.companyPhone) pushCentered('TELF: ' + DATA.companyPhone, fs(17), false, 2);
+            pushCentered(DATA.companyName, fs(25), true, 2);
+            pushCentered('R.I.F.: ' + DATA.companyRif, fs(21), true, 2);
+            if (DATA.companyAddress) pushCentered(DATA.companyAddress, fs(19), false, 2);
+            if (DATA.companyPhone) pushCentered('TELF: ' + DATA.companyPhone, fs(19), false, 2);
 
             pushDivider();
-            pushLeft('RECIBO N°:', DATA.invNum, fs(20), true);
-            pushLeft('FECHA:', DATA.dateStr, fs(18), false);
+            pushLeft('RECIBO N°:', DATA.invNum, fs(22), true);
+            pushLeft('FECHA:', DATA.dateStr, fs(20), false);
 
             pushDivider();
-            pushLeft('CLIENTE:', DATA.customerName, fs(18), false);
-            pushLeft('RIF / C.I.:', DATA.customerRif, fs(18), false);
-            if (DATA.customerAddress) pushLeft('DIRECCIÓN:', DATA.customerAddress, fs(17), false);
-            if (DATA.customerPhone) pushLeft('TELF:', DATA.customerPhone, fs(17), false);
+            pushLeft('CLIENTE:', DATA.customerName, fs(20), false);
+            pushLeft('RIF / C.I.:', DATA.customerRif, fs(20), false);
+            if (DATA.customerAddress) pushLeft('DIRECCIÓN:', DATA.customerAddress, fs(19), false);
+            if (DATA.customerPhone) pushLeft('TELF:', DATA.customerPhone, fs(19), false);
 
             pushDivider();
-            pushRow('CANT x PRECIO / DESCRIPCIÓN', 'MONTO', fs(17), true);
+            pushRow('CANT x PRECIO / DESCRIPCIÓN', 'MONTO', fs(19), true);
             pushDivider();
 
             for (const item of DATA.items) {
-              mctx.font = '700 ' + fs(19) + 'px ' + FONT;
+              mctx.font = '800 ' + fs(21) + 'px ' + FONT;
               const rightW = mctx.measureText(item.total).width + Math.round(14 * SCALE);
               const titleLines = wrapLines(mctx, item.title, INNER - rightW);
-              const lh = Math.round(fs(19) * 1.3);
+              const lh = Math.round(fs(21) * 1.3);
               for (let idx = 0; idx < titleLines.length; idx++) {
                 const line = titleLines[idx];
-                const cy = y + fs(19);
+                const cy = y + fs(21);
                 ops.push((ctx) => {
-                  ctx.font = '700 ' + fs(19) + 'px ' + FONT;
-                  ctx.fillStyle = '#000';
+                  ctx.font = '800 ' + fs(21) + 'px ' + FONT;
+                  ctx.fillStyle = '#000000';
                   ctx.textAlign = 'left';
                   ctx.fillText(line, PAD, cy);
                   if (idx === 0) {
@@ -319,38 +324,38 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
                 });
                 y += lh;
               }
-              const detailCy = y + fs(16);
+              const detailCy = y + fs(19);
               ops.push((ctx) => {
-                ctx.font = '400 ' + fs(16) + 'px ' + FONT;
-                ctx.fillStyle = '#333';
+                ctx.font = '600 ' + fs(19) + 'px ' + FONT;
+                ctx.fillStyle = '#000000';
                 ctx.textAlign = 'left';
                 ctx.fillText(item.detail, PAD, detailCy);
               });
-              y += Math.round(fs(16) * 1.45);
+              y += Math.round(fs(19) * 1.45);
             }
 
             pushDivider();
-            if (DATA.exemptStr) pushRow('Monto Exento:', DATA.exemptStr, fs(18), false);
-            pushRow('Subtotal:', DATA.subtotalStr, fs(18), false);
-            if (DATA.taxStr) pushRow('I.V.A. (16%):', DATA.taxStr, fs(18), false);
-            if (DATA.igtfStr) pushRow('I.G.T.F. (3%):', DATA.igtfStr, fs(18), false);
+            if (DATA.exemptStr) pushRow('Monto Exento:', DATA.exemptStr, fs(20), false);
+            pushRow('Subtotal:', DATA.subtotalStr, fs(20), false);
+            if (DATA.taxStr) pushRow('I.V.A. (16%):', DATA.taxStr, fs(20), false);
+            if (DATA.igtfStr) pushRow('I.G.T.F. (3%):', DATA.igtfStr, fs(20), false);
 
             pushDivider();
-            pushRow('TOTAL A PAGAR:', DATA.totalStr, fs(24), true);
+            pushRow('TOTAL A PAGAR:', DATA.totalStr, fs(26), true);
             y += Math.round(4 * SCALE);
-            pushRow('TOTAL EN BOLÍVARES:', DATA.totalBsStr, fs(19), true);
+            pushRow('TOTAL EN BOLÍVARES:', DATA.totalBsStr, fs(21), true);
 
-            const rateCy = y + fs(16);
+            const rateCy = y + fs(19);
             ops.push((ctx) => {
-              ctx.font = '400 ' + fs(16) + 'px ' + FONT;
-              ctx.fillStyle = '#222';
+              ctx.font = '600 ' + fs(19) + 'px ' + FONT;
+              ctx.fillStyle = '#000000';
               ctx.textAlign = 'right';
               ctx.fillText(DATA.rateStr, W - PAD, rateCy);
             });
-            y += Math.round(fs(16) * 1.5);
+            y += Math.round(fs(19) * 1.5);
 
             pushDivider();
-            pushCentered('¡Gracias por su compra!', fs(18), false, 10);
+            pushCentered('¡Gracias por su compra!', fs(20), true, 10);
 
             const canvas = document.getElementById('ticket-canvas');
             canvas.width = W;
@@ -359,6 +364,24 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             for (const op of ops) op(ctx);
+
+            // Binarizar a negro puro (#000) el área de texto para que la impresora térmica 203-DPI no atenúe trazos finos
+            try {
+              const textH = canvas.height - logoBottomY;
+              if (textH > 0) {
+                const imgData = ctx.getImageData(0, logoBottomY, canvas.width, textH);
+                const d = imgData.data;
+                for (let i = 0; i < d.length; i += 4) {
+                  const luma = (d[i] + d[i + 1] + d[i + 2]) / 3;
+                  const v = luma < 205 ? 0 : 255;
+                  d[i] = v;
+                  d[i + 1] = v;
+                  d[i + 2] = v;
+                  d[i + 3] = 255;
+                }
+                ctx.putImageData(imgData, 0, logoBottomY);
+              }
+            } catch (e) {}
 
             // Si el navegador permite exportar a PNG (sin bloqueo CORS), mostramos <img> nítido; si no, imprimimos el <canvas> directo
             try {
