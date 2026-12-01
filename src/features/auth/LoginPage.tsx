@@ -18,6 +18,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../../store/useAppStore';
 import api from '../../api/axiosConfig';
+import { saveOfflineCredential, verifyOfflineCredential } from '../../utils/offlineQueue';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
@@ -69,9 +70,29 @@ export default function LoginPage() {
       // Get user data immediately
       const userRes = await api.get('/auth/me');
       setUser(userRes.data);
+      await saveOfflineCredential(username, password, access_token, refresh_token, tenant_id, userRes.data);
 
       navigate('/dashboard');
     } catch (err: any) {
+      if (!err.response) {
+        const offlineAuth = await verifyOfflineCredential(username, password);
+        if (offlineAuth) {
+          localStorage.setItem('token', offlineAuth.token);
+          if (offlineAuth.refresh_token) {
+            localStorage.setItem('refresh_token', offlineAuth.refresh_token);
+          }
+          setTenantId(offlineAuth.tenant_id);
+          sessionStorage.removeItem('apex_wizard_prompted');
+          setUser(offlineAuth.user);
+          navigate('/dashboard');
+          return;
+        }
+        setLoginError(
+          'Sin conexión a internet. Para ingresar en modo offline en este equipo, inicia sesión al menos una vez con conexión.'
+        );
+        return;
+      }
+
       const detail = err.response?.data?.detail;
       if (detail && typeof detail === 'object' && detail.type === '2fa_required') {
         setRequires2FA(true);

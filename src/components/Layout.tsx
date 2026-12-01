@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
   Box, AppBar, Toolbar, Typography, IconButton, Avatar, Button, Menu, MenuItem,
   Divider, ListItemIcon, ListItemText, Tooltip, Chip, Fade, Drawer, Badge,
-  Collapse, Paper
+  Collapse, Paper, Snackbar, Alert
 } from '@mui/material';
 import {
   SpaceDashboardRounded as DashboardIcon,
@@ -21,6 +21,7 @@ import {
   MenuRounded as MenuIcon,
   ChevronLeftRounded as CollapseIcon,
   TranslateRounded as TranslateIcon,
+  InstallDesktopRounded as InstallAppIcon,
 } from '@mui/icons-material';
 import { useNavigate, Outlet, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -94,6 +95,12 @@ export default function Layout() {
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(getTotalPendingOfflineCount());
   const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const [syncNotice, setSyncNotice] = useState<{ open: boolean; message: string; severity: 'success' | 'info' | 'warning' }>({
+    open: false,
+    message: '',
+    severity: 'success',
+  });
 
   const { data: wmsAlerts = [] } = useQuery({
     queryKey: ['wms-alerts'],
@@ -102,15 +109,88 @@ export default function Layout() {
     refetchInterval: 15000,
   });
 
-  const triggerGlobalOfflineSync = async () => {
+  useEffect(() => {
+    const onBeforeInstall = (e: any) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const onAppInstalled = () => setDeferredInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice;
+    if (choice?.outcome === 'accepted') {
+      setDeferredInstallPrompt(null);
+      setSyncNotice({
+        open: true,
+        message: 'APEX ERP se ha instalado correctamente en tu dispositivo.',
+        severity: 'success',
+      });
+    }
+  };
+
+  const triggerGlobalOfflineSync = async (manual = false) => {
+    if (!navigator.onLine) {
+      if (manual) {
+        setSyncNotice({
+          open: true,
+          message: 'Sin conexión a internet. Tus operaciones quedan guardadas localmente y se enviarán al volver la señal.',
+          severity: 'warning',
+        });
+      }
+      return;
+    }
+
     const count = getTotalPendingOfflineCount();
-    if (count === 0 || !navigator.onLine) return;
+    if (!manual && count === 0) return;
+
     setIsSyncingOffline(true);
     try {
-      const { synced } = await syncOfflineSales(api);
+      const { synced, failed } = await syncOfflineSales(api);
       setPendingOfflineCount(getTotalPendingOfflineCount());
-      if (synced > 0) {
-        queryClient.invalidateQueries();
+
+      if (manual) {
+        // Pre-cargar catálogos clave para uso offline inmediato
+        await Promise.allSettled([
+          api.get('/inventory/products'),
+          api.get('/sales/customers'),
+          api.get('/inventory/warehouses'),
+          api.get('/inventory/exchange-rate'),
+        ]);
+      }
+
+      if (synced > 0 || manual) {
+        await queryClient.invalidateQueries();
+      }
+
+      if (manual || synced > 0) {
+        if (failed > 0) {
+          setSyncNotice({
+            open: true,
+            message: `Sincronizadas ${synced} operaciones. ${failed} pendientes por error de red.`,
+            severity: 'warning',
+          });
+        } else if (synced > 0) {
+          setSyncNotice({
+            open: true,
+            message: `Sincronización completada: ${synced} operaciones enviadas y datos actualizados.`,
+            severity: 'success',
+          });
+        } else if (manual) {
+          setSyncNotice({
+            open: true,
+            message: 'Todo está al día. Catálogos locales actualizados para trabajar offline.',
+            severity: 'success',
+          });
+        }
       }
     } finally {
       setIsSyncingOffline(false);
@@ -805,33 +885,87 @@ export default function Layout() {
             <Chip
               size="small"
               icon={
-                isSyncingOffline ? (
-                  <SyncIcon fontSize="small" />
-                ) : isOnline ? (
+                isOnline ? (
                   <OnlineIcon fontSize="small" />
                 ) : (
                   <OfflineIcon fontSize="small" />
                 )
               }
-              label={
-                isSyncingOffline
-                  ? `Sync (${pendingOfflineCount})`
-                  : !isOnline
-                    ? `Offline (${pendingOfflineCount})`
-                    : pendingOfflineCount > 0
-                      ? `Sync (${pendingOfflineCount})`
-                      : t('Online')
-              }
-              color={!isOnline || pendingOfflineCount > 0 ? 'warning' : 'success'}
-              onClick={pendingOfflineCount > 0 ? triggerGlobalOfflineSync : undefined}
+              label={!isOnline ? `Offline (${pendingOfflineCount})` : t('Online')}
+              color={!isOnline ? 'warning' : 'success'}
               sx={{
                 fontWeight: 800,
                 fontSize: { xs: '0.66rem', sm: '0.72rem' },
                 borderRadius: '8px',
-                cursor: pendingOfflineCount > 0 ? 'pointer' : 'default',
                 '& .MuiChip-label': { px: { xs: 0.8, sm: 1.2 } },
               }}
             />
+
+            <Tooltip
+              title={
+                pendingOfflineCount > 0
+                  ? `Sincronizar ${pendingOfflineCount} operación(es) pendiente(s) ahora`
+                  : 'Sincronizar manualmente y actualizar datos para modo offline'
+              }
+              arrow
+            >
+              <Button
+                size="small"
+                variant={pendingOfflineCount > 0 ? 'contained' : 'outlined'}
+                color={pendingOfflineCount > 0 ? 'warning' : 'primary'}
+                disabled={isSyncingOffline}
+                onClick={() => triggerGlobalOfflineSync(true)}
+                startIcon={
+                  <SyncIcon
+                    fontSize="small"
+                    sx={{
+                      animation: isSyncingOffline ? 'spin 1s linear infinite' : 'none',
+                      '@keyframes spin': {
+                        '0%': { transform: 'rotate(0deg)' },
+                        '100%': { transform: 'rotate(360deg)' },
+                      },
+                    }}
+                  />
+                }
+                sx={{
+                  fontWeight: 800,
+                  fontSize: { xs: '0.66rem', sm: '0.74rem' },
+                  textTransform: 'none',
+                  borderRadius: '8px',
+                  minWidth: 'auto',
+                  px: { xs: 0.9, sm: 1.3 },
+                  py: 0.4,
+                }}
+              >
+                {isSyncingOffline
+                  ? 'Sincronizando...'
+                  : pendingOfflineCount > 0
+                    ? `Sincronizar (${pendingOfflineCount})`
+                    : 'Sincronizar'}
+              </Button>
+            </Tooltip>
+
+            {deferredInstallPrompt && (
+              <Tooltip title="Instalar APEX ERP en tu PC, Laptop, Tablet o Teléfono" arrow>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="secondary"
+                  startIcon={<InstallAppIcon fontSize="small" />}
+                  onClick={handleInstallApp}
+                  sx={{
+                    fontWeight: 800,
+                    fontSize: { xs: '0.66rem', sm: '0.74rem' },
+                    textTransform: 'none',
+                    borderRadius: '8px',
+                    px: { xs: 0.9, sm: 1.3 },
+                    py: 0.4,
+                  }}
+                >
+                  Instalar App
+                </Button>
+              </Tooltip>
+            )}
 
             {wmsAlerts.length > 0 && (
               <>
@@ -1281,6 +1415,22 @@ export default function Layout() {
       )}
 
       <SystemWizard />
+
+      <Snackbar
+        open={syncNotice.open}
+        autoHideDuration={4500}
+        onClose={() => setSyncNotice((prev) => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          severity={syncNotice.severity}
+          variant="filled"
+          onClose={() => setSyncNotice((prev) => ({ ...prev, open: false }))}
+          sx={{ fontWeight: 700, borderRadius: 2 }}
+        >
+          {syncNotice.message}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

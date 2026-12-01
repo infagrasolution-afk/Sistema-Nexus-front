@@ -196,3 +196,75 @@ export const loadOfflineGetCache = (key: string): any | null => {
     return null;
   }
 };
+
+// ── 5. Credenciales Cacheadas para Login Offline Seguro (Hash SHA-256) ────────
+
+const OFFLINE_AUTH_KEY = 'apex_offline_auth_v1';
+
+async function hashCredential(username: string, password: string): Promise<string> {
+  const normalized = `${username.trim().toLowerCase()}::${password}`;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const data = new TextEncoder().encode(normalized);
+    const digest = await window.crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let h = 2166136261;
+  for (let i = 0; i < normalized.length; i++) {
+    h ^= normalized.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+
+export async function saveOfflineCredential(
+  username: string,
+  password: string,
+  token: string,
+  refreshToken: string,
+  tenantId: any,
+  user: any
+): Promise<void> {
+  try {
+    const key = username.trim().toLowerCase();
+    const hash = await hashCredential(username, password);
+    const raw = localStorage.getItem(OFFLINE_AUTH_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[key] = {
+      hash,
+      token,
+      refresh_token: refreshToken,
+      tenant_id: tenantId,
+      user,
+      saved_at: new Date().toISOString(),
+    };
+    localStorage.setItem(OFFLINE_AUTH_KEY, JSON.stringify(map));
+  } catch (e) {
+    console.warn('No se pudo guardar credencial offline:', e);
+  }
+}
+
+export async function verifyOfflineCredential(
+  username: string,
+  password: string
+): Promise<{ token: string; refresh_token: string; tenant_id: any; user: any } | null> {
+  try {
+    const key = username.trim().toLowerCase();
+    const raw = localStorage.getItem(OFFLINE_AUTH_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    const entry = map[key];
+    if (!entry) return null;
+    const hash = await hashCredential(username, password);
+    if (hash !== entry.hash) return null;
+    return {
+      token: entry.token,
+      refresh_token: entry.refresh_token,
+      tenant_id: entry.tenant_id,
+      user: entry.user,
+    };
+  } catch {
+    return null;
+  }
+}
