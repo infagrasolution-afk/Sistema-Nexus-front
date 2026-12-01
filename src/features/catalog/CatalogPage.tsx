@@ -18,6 +18,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/axiosConfig';
 import { downloadExcelFile, parseSpreadsheetFile } from '../../utils/excelHelper';
+import WarehouseLocationSelector from '../../components/WarehouseLocationSelector';
 
 const defaultFormData = {
   name: '',
@@ -33,7 +34,12 @@ const defaultFormData = {
   tax_exempt: false,
   track_batches: false,
   track_expiry: false,
-  image_url: ''
+  image_url: '',
+  default_warehouse_id: null as number | null,
+  default_bin_id: null as number | null,
+  location_aisle: '',
+  location_shelf: '',
+  location_other: '',
 };
 
 export default function CatalogPage() {
@@ -183,7 +189,12 @@ export default function CatalogPage() {
       tax_exempt: product.tax_exempt || false,
       track_batches: product.track_batches || false,
       track_expiry: product.track_expiry || false,
-      image_url: product.image_url || ''
+      image_url: product.image_url || '',
+      default_warehouse_id: product.default_warehouse_id ?? null,
+      default_bin_id: product.default_bin_id ?? null,
+      location_aisle: product.location_aisle || '',
+      location_shelf: product.location_shelf || '',
+      location_other: product.location_other || '',
     });
     setSelectedProductId(product.id);
     setDialogOpen(true);
@@ -262,6 +273,7 @@ export default function CatalogPage() {
       'SKU', 'Nombre', 'Descripcion', 'Costo',
       'Precio 1', 'Precio 2', 'Precio 3',
       'Min Stock', 'Max Stock', 'Unidad de Medida',
+      'Almacen', 'Pasillo', 'Estante', 'Ubicacion Otro',
       'Exento IVA', 'Control Lotes', 'Control Vencimiento'
     ];
     const rows = filteredProducts.map((p: any) => [
@@ -275,6 +287,10 @@ export default function CatalogPage() {
       p.min_stock,
       p.max_stock,
       p.unit_of_measure,
+      p.default_warehouse_name || '',
+      p.location_aisle || '',
+      p.location_shelf || '',
+      p.location_other || '',
       p.tax_exempt ? 'SI' : 'NO',
       p.track_batches ? 'SI' : 'NO',
       p.track_expiry ? 'SI' : 'NO'
@@ -289,12 +305,14 @@ export default function CatalogPage() {
       'sku', 'nombre', 'descripcion', 'costo',
       'precio_1', 'precio_2', 'precio_3',
       'stock_minimo', 'stock_maximo', 'unidad_medida',
+      'almacen', 'pasillo', 'estante', 'ubicacion_otro',
       'exento_iva', 'control_lotes', 'control_vencimiento'
     ];
     const example = [
       'PROD-001', 'Galletas de Chocolate', 'Caja de galletas de choco 12 und', 2.50,
       3.50, 3.20, 3.00,
       10, 100, 'cja',
+      'Almacén Principal', 'Pasillo A', 'Estante 2', 'Nivel 3',
       'NO', 'NO', 'NO'
     ];
     downloadExcelFile(headers, [example], 'plantilla_productos.xlsx', 'Plantilla Productos');
@@ -330,6 +348,10 @@ export default function CatalogPage() {
           min_stock: Number(rowObj.min_stock || rowObj['stock_minimo'] || rowObj['min stock'] || rowObj['stock minimo'] || rowObj['stock mínimo'] || 0),
           max_stock: Number(rowObj.max_stock || rowObj['stock_maximo'] || rowObj['max stock'] || rowObj['stock maximo'] || rowObj['stock máximo'] || 0),
           unit_of_measure: String(rowObj.unit_of_measure || rowObj['unidad_medida'] || rowObj['unidad de medida'] || rowObj['unidad'] || 'unid'),
+          warehouse_name: String(rowObj.warehouse_name || rowObj['almacen'] || rowObj['almacén'] || '').trim() || null,
+          location_aisle: String(rowObj.location_aisle || rowObj['pasillo'] || '').trim() || null,
+          location_shelf: String(rowObj.location_shelf || rowObj['estante'] || rowObj['rack'] || '').trim() || null,
+          location_other: String(rowObj.location_other || rowObj['ubicacion_otro'] || rowObj['otro'] || rowObj['nivel'] || '').trim() || null,
           tax_exempt: parseBoolCell(rowObj.tax_exempt ?? rowObj['exento_iva'] ?? rowObj['exento iva']),
           track_batches: parseBoolCell(rowObj.track_batches ?? rowObj['control_lotes'] ?? rowObj['control lotes']),
           track_expiry: parseBoolCell(rowObj.track_expiry ?? rowObj['control_vencimiento'] ?? rowObj['control vencimiento']),
@@ -480,9 +502,19 @@ export default function CatalogPage() {
                         )}
                       </Box>
                     </Box>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
                       SKU: {product.sku}
                     </Typography>
+                    {(product.default_warehouse_name || product.location_aisle || product.location_shelf || product.location_other) && (
+                      <Typography variant="caption" color="primary.main" sx={{ display: 'block', mb: 1.5, fontWeight: 700 }}>
+                        📍 {[
+                          product.default_warehouse_name,
+                          product.location_aisle ? `Pasillo ${product.location_aisle}` : '',
+                          product.location_shelf ? `Estante ${product.location_shelf}` : '',
+                          product.location_other || '',
+                        ].filter(Boolean).join(' • ')}
+                      </Typography>
+                    )}
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <Chip 
                         label={stockStatus} 
@@ -694,6 +726,18 @@ export default function CatalogPage() {
                   <MenuItem value="gal">GAL - Galón</MenuItem>
                   <MenuItem value="blt">BLT - Bulto</MenuItem>
                 </TextField>
+              </Grid>
+              <Grid size={12}>
+                <WarehouseLocationSelector
+                  value={{
+                    default_warehouse_id: formData.default_warehouse_id,
+                    default_bin_id: formData.default_bin_id,
+                    location_aisle: formData.location_aisle,
+                    location_shelf: formData.location_shelf,
+                    location_other: formData.location_other,
+                  }}
+                  onChange={(loc) => setFormData((prev) => ({ ...prev, ...loc }))}
+                />
               </Grid>
               <Grid size={12}>
                 <Button

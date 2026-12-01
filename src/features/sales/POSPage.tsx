@@ -818,6 +818,16 @@ export default function POSPage() {
                       <Typography variant="caption" sx={{ opacity: 0.8, display: 'block', fontSize: '0.75rem' }}>
                         SKU: {prod.sku}
                       </Typography>
+                      {(prod.default_warehouse_name || prod.location_aisle || prod.location_shelf || prod.location_other) && (
+                        <Typography variant="caption" sx={{ opacity: 0.9, display: 'block', fontSize: '0.68rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          📍 {[
+                            prod.default_warehouse_name,
+                            prod.location_aisle ? `P:${prod.location_aisle}` : '',
+                            prod.location_shelf ? `E:${prod.location_shelf}` : '',
+                            prod.location_other || '',
+                          ].filter(Boolean).join(' • ')}
+                        </Typography>
+                      )}
                     </Box>
                   </Box>
                   

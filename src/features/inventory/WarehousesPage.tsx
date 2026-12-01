@@ -37,7 +37,7 @@ export default function WarehousesPage() {
   const [newWarehouseProductLimits, setNewWarehouseProductLimits] = useState<Record<number, { min_stock: number; initial_stock: number }>>({});
   const [warehouseStockLimits, setWarehouseStockLimits] = useState<any[]>([]);
   const [limitsSearch, setLimitsSearch] = useState('');
-  const [newBin, setNewBin] = useState({ code: '', zone: '', description: '' });
+  const [newBin, setNewBin] = useState({ aisle: '', shelf: '', level_or_other: '', code: '', zone: '', description: '' });
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' }>({
     open: false,
@@ -152,7 +152,7 @@ export default function WarehousesPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['warehouses'] });
       setOpenBin(false);
-      setNewBin({ code: '', zone: '', description: '' });
+      setNewBin({ aisle: '', shelf: '', level_or_other: '', code: '', zone: '', description: '' });
     }
   });
 
@@ -652,16 +652,53 @@ export default function WarehousesPage() {
         <DialogTitle sx={{ fontWeight: 700 }}>{t('Add Bin')} - {selectedWarehouse?.name}</DialogTitle>
         <DialogContent>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
-            <TextField label={t('Bin Code')} fullWidth autoFocus value={newBin.code} onChange={(e) => setNewBin({...newBin, code: e.target.value.toUpperCase()})} />
-            <TextField label={t('Zone')} fullWidth value={newBin.zone} onChange={(e) => setNewBin({...newBin, zone: e.target.value})} />
-            <TextField label={t('Description')} fullWidth value={newBin.description} onChange={(e) => setNewBin({...newBin, description: e.target.value})} />
+            <TextField
+              label="Pasillo"
+              placeholder="Ej. A, Pasillo 1"
+              fullWidth
+              autoFocus
+              value={newBin.aisle}
+              onChange={(e) => setNewBin({ ...newBin, aisle: e.target.value })}
+            />
+            <TextField
+              label="Estante / Rack"
+              placeholder="Ej. E-2, Estante B"
+              fullWidth
+              value={newBin.shelf}
+              onChange={(e) => setNewBin({ ...newBin, shelf: e.target.value })}
+            />
+            <TextField
+              label="Otro (Nivel / Gaveta / Tramo)"
+              placeholder="Ej. Nivel 3, Gaveta 4"
+              fullWidth
+              value={newBin.level_or_other}
+              onChange={(e) => setNewBin({ ...newBin, level_or_other: e.target.value })}
+            />
+            <TextField
+              label="Código Corto (Opcional)"
+              placeholder="Se genera automático si se deja vacío"
+              fullWidth
+              value={newBin.code}
+              onChange={(e) => setNewBin({ ...newBin, code: e.target.value.toUpperCase() })}
+            />
+            <TextField label={t('Zone')} fullWidth value={newBin.zone} onChange={(e) => setNewBin({ ...newBin, zone: e.target.value })} />
+            <TextField label={t('Description')} fullWidth value={newBin.description} onChange={(e) => setNewBin({ ...newBin, description: e.target.value })} />
           </Box>
         </DialogContent>
         <DialogActions sx={{ p: 3 }}>
           <Button onClick={() => setOpenBin(false)} color="inherit">{t('Cancel')}</Button>
           <Button 
             variant="contained" 
-            onClick={() => createBinMutation.mutate({ ...newBin, warehouse_id: selectedWarehouse?.id })}
+            disabled={!newBin.aisle && !newBin.shelf && !newBin.level_or_other && !newBin.code}
+            onClick={() => createBinMutation.mutate({
+              warehouse_id: selectedWarehouse?.id,
+              aisle: newBin.aisle.trim() || null,
+              shelf: newBin.shelf.trim() || null,
+              level_or_other: newBin.level_or_other.trim() || null,
+              code: newBin.code.trim() || null,
+              zone: newBin.zone.trim() || null,
+              description: newBin.description.trim() || null,
+            })}
           >
             {t('Add Bin')}
           </Button>

@@ -15,6 +15,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api/axiosConfig';
 import { downloadExcelFile, parseSpreadsheetFile } from '../../utils/excelHelper';
+import WarehouseLocationSelector from '../../components/WarehouseLocationSelector';
 
 const defaultFormData = {
   name: '',
@@ -30,7 +31,12 @@ const defaultFormData = {
   tax_exempt: false,
   track_batches: false,
   track_expiry: false,
-  image_url: ''
+  image_url: '',
+  default_warehouse_id: null as number | null,
+  default_bin_id: null as number | null,
+  location_aisle: '',
+  location_shelf: '',
+  location_other: '',
 };
 
 export default function InventoryPage() {
@@ -173,7 +179,12 @@ export default function InventoryPage() {
       tax_exempt: product.tax_exempt || false,
       track_batches: product.track_batches || false,
       track_expiry: product.track_expiry || false,
-      image_url: product.image_url || ''
+      image_url: product.image_url || '',
+      default_warehouse_id: product.default_warehouse_id ?? null,
+      default_bin_id: product.default_bin_id ?? null,
+      location_aisle: product.location_aisle || '',
+      location_shelf: product.location_shelf || '',
+      location_other: product.location_other || '',
     });
     setSelectedProductId(product.id);
     setDialogOpen(true);
@@ -200,8 +211,8 @@ export default function InventoryPage() {
   };
 
   const handleDownloadTemplate = () => {
-    const headers = ['sku', 'cantidad', 'almacen_id', 'referencia', 'notas'];
-    const example = ['PROD-001', 100, 1, 'INV-INICIAL', 'Saldo inicial almacén principal'];
+    const headers = ['sku', 'cantidad', 'almacen_id', 'pasillo', 'estante', 'ubicacion_otro', 'referencia', 'notas'];
+    const example = ['PROD-001', 100, 1, 'Pasillo A', 'Estante 2', 'Nivel 3', 'INV-INICIAL', 'Saldo inicial almacén principal'];
     downloadExcelFile(headers, [example], 'plantilla_cargo_inicial.xlsx', 'Cargo Inicial');
   };
 
@@ -221,6 +232,9 @@ export default function InventoryPage() {
           sku: String(rowObj.sku || '').trim(),
           quantity: parseFloat(rowObj.quantity || rowObj['cantidad'] || '0'),
           warehouse_id: parseInt(rowObj.warehouse_id || rowObj['almacen_id'] || rowObj['almacen'] || '1', 10),
+          aisle: String(rowObj.aisle || rowObj['pasillo'] || '').trim() || undefined,
+          shelf: String(rowObj.shelf || rowObj['estante'] || rowObj['rack'] || '').trim() || undefined,
+          other_location: String(rowObj.other_location || rowObj['ubicacion_otro'] || rowObj['otro'] || rowObj['nivel'] || '').trim() || undefined,
           reference: String(rowObj.reference || rowObj['referencia'] || '').trim() || undefined,
           notes: String(rowObj.notes || rowObj['notas'] || '').trim() || undefined,
         }))
@@ -479,7 +493,19 @@ export default function InventoryPage() {
                   return (
                     <TableRow key={row.id} hover sx={{ '&:last-child td, &:last-child th': { border: 0 } }}>
                       <TableCell sx={{ fontWeight: 700, color: 'text.primary' }}>{row.sku}</TableCell>
-                      <TableCell sx={{ fontWeight: 600 }}>{row.name}</TableCell>
+                      <TableCell sx={{ fontWeight: 600 }}>
+                        {row.name}
+                        {(row.default_warehouse_name || row.location_aisle || row.location_shelf || row.location_other) && (
+                          <Typography variant="caption" color="primary.main" sx={{ display: 'block', fontWeight: 700 }}>
+                            📍 {[
+                              row.default_warehouse_name,
+                              row.location_aisle ? `Pasillo ${row.location_aisle}` : '',
+                              row.location_shelf ? `Estante ${row.location_shelf}` : '',
+                              row.location_other || '',
+                            ].filter(Boolean).join(' • ')}
+                          </Typography>
+                        )}
+                      </TableCell>
                       <TableCell sx={{ color: 'text.secondary' }}>${numCost.toFixed(2)}</TableCell>
                       <TableCell sx={{ fontWeight: 600 }}>
                         <Box>P1: <strong>${Number(row.price || 0).toFixed(2)}</strong></Box>
@@ -689,6 +715,18 @@ export default function InventoryPage() {
                   <MenuItem value="gal">GAL - Galón</MenuItem>
                   <MenuItem value="blt">BLT - Bulto</MenuItem>
                 </TextField>
+              </Grid>
+              <Grid size={12}>
+                <WarehouseLocationSelector
+                  value={{
+                    default_warehouse_id: formData.default_warehouse_id,
+                    default_bin_id: formData.default_bin_id,
+                    location_aisle: formData.location_aisle,
+                    location_shelf: formData.location_shelf,
+                    location_other: formData.location_other,
+                  }}
+                  onChange={(loc) => setFormData((prev) => ({ ...prev, ...loc }))}
+                />
               </Grid>
               <Grid size={12}>
                 <Button
