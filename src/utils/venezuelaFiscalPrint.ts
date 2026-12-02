@@ -196,17 +196,15 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             const ops = [];
             let y = Math.round(16 * SCALE);
 
-            let logoBottomY = 0;
             if (logoImg && logoImg.naturalWidth > 0) {
-              const maxLogoW = Math.round(W * 0.48);
-              const maxLogoH = Math.round(115 * SCALE);
+              const maxLogoW = Math.round(W * 0.62);
+              const maxLogoH = Math.round(130 * SCALE);
               const ratio = Math.min(maxLogoW / logoImg.naturalWidth, maxLogoH / logoImg.naturalHeight);
               const lw = Math.round(logoImg.naturalWidth * ratio);
               const lh = Math.round(logoImg.naturalHeight * ratio);
               const logoY = y;
               ops.push((ctx) => ctx.drawImage(logoImg, Math.round((W - lw) / 2), logoY, lw, lh));
               y += lh + Math.round(12 * SCALE);
-              logoBottomY = y;
             }
 
             const pushCentered = (text, sizePx, bold, gapAfter) => {
@@ -365,22 +363,20 @@ export function printThermalTicketVenezuela(sale: PrintableSaleData, tenant: any
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             for (const op of ops) op(ctx);
 
-            // Binarizar a negro puro (#000) el área de texto para que la impresora térmica 203-DPI no atenúe trazos finos
+            // Binarizar todo el ticket (incluyendo letras claras dentro del logotipo) a negro puro (#000)
+            // para que la impresora térmica 203-DPI no atenúe trazos azules/grises del logo ni del texto
             try {
-              const textH = canvas.height - logoBottomY;
-              if (textH > 0) {
-                const imgData = ctx.getImageData(0, logoBottomY, canvas.width, textH);
-                const d = imgData.data;
-                for (let i = 0; i < d.length; i += 4) {
-                  const luma = (d[i] + d[i + 1] + d[i + 2]) / 3;
-                  const v = luma < 205 ? 0 : 255;
-                  d[i] = v;
-                  d[i + 1] = v;
-                  d[i + 2] = v;
-                  d[i + 3] = 255;
-                }
-                ctx.putImageData(imgData, 0, logoBottomY);
+              const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              const d = imgData.data;
+              for (let i = 0; i < d.length; i += 4) {
+                const luma = (d[i] + d[i + 1] + d[i + 2]) / 3;
+                const v = luma < 220 ? 0 : 255;
+                d[i] = v;
+                d[i + 1] = v;
+                d[i + 2] = v;
+                d[i + 3] = 255;
               }
+              ctx.putImageData(imgData, 0, 0);
             } catch (e) {}
 
             // Si el navegador permite exportar a PNG (sin bloqueo CORS), mostramos <img> nítido; si no, imprimimos el <canvas> directo
