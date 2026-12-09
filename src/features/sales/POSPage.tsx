@@ -237,10 +237,10 @@ export default function POSPage() {
     }
   });
 
-  const fetchBCVRate = async () => {
+  const fetchBCVRate = async (forceSync = false) => {
     setLoadingRate(true);
     try {
-      const response = await api.get('/inventory/exchange-rate');
+      const response = await api.get(forceSync ? '/inventory/exchange-rate?sync_bcv=true' : '/inventory/exchange-rate');
       setExchangeRate(response.data.rate);
     } catch (error) {
       console.error("Error fetching BCV rate", error);
@@ -251,7 +251,7 @@ export default function POSPage() {
   };
 
   useEffect(() => {
-    fetchBCVRate();
+    fetchBCVRate(false);
   }, []);
 
   const { data: products = [] } = useQuery({
@@ -668,7 +668,7 @@ export default function POSPage() {
                 <IconButton 
                   size="small"
                   color="primary" 
-                  onClick={fetchBCVRate} 
+                  onClick={() => fetchBCVRate(true)} 
                   disabled={loadingRate}
                   sx={{ bgcolor: 'primary.50', '&:hover': { bgcolor: 'primary.100' }, width: 34, height: 34 }}
                 >

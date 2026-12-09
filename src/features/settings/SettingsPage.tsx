@@ -13,7 +13,9 @@ import {
   FileDownload as DownloadIcon,
   AccountBalance as AccountBalanceIcon,
   CloudUpload as CloudApiIcon,
-  Code as JsonIcon
+  Code as JsonIcon,
+  CurrencyExchange as CurrencyIcon,
+  Sync as SyncIcon
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -80,6 +82,50 @@ export default function SettingsPage() {
   const [wizardEnabled, setWizardEnabled] = useState(() => {
     return localStorage.getItem('apex_wizard_enabled') !== 'false' ? 'true' : 'false';
   });
+  const [manualRateInput, setManualRateInput] = useState('');
+  const [rateFeedback, setRateFeedback] = useState<{ text: string; severity: 'success' | 'error' } | null>(null);
+  const [syncingBcv, setSyncingBcv] = useState(false);
+
+  const { data: exchangeRateData } = useQuery({
+    queryKey: ['exchange-rate'],
+    queryFn: async () => (await api.get('/inventory/exchange-rate')).data,
+  });
+
+  useEffect(() => {
+    if (exchangeRateData?.rate) {
+      setManualRateInput(String(Number(exchangeRateData.rate).toFixed(2)));
+    }
+  }, [exchangeRateData?.rate]);
+
+  const saveManualRateMutation = useMutation({
+    mutationFn: (rate: number) => api.post('/inventory/exchange-rate', { rate, provider: 'Manual' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['exchange-rate'] });
+      queryClient.invalidateQueries({ queryKey: ['exchange-history'] });
+      setRateFeedback({ text: 'Tasa manual guardada y aplicada en todo el sistema.', severity: 'success' });
+    },
+    onError: () => {
+      setRateFeedback({ text: 'No se pudo guardar la tasa de cambio.', severity: 'error' });
+    },
+  });
+
+  const handleSyncBcvRate = async () => {
+    setSyncingBcv(true);
+    setRateFeedback(null);
+    try {
+      const res = await api.get('/inventory/exchange-rate?sync_bcv=true');
+      queryClient.invalidateQueries({ queryKey: ['exchange-rate'] });
+      queryClient.invalidateQueries({ queryKey: ['exchange-history'] });
+      if (res.data?.rate) {
+        setManualRateInput(String(Number(res.data.rate).toFixed(2)));
+      }
+      setRateFeedback({ text: `Tasa sincronizada con BCV: ${Number(res.data?.rate || 0).toFixed(2)} Bs/USD`, severity: 'success' });
+    } catch {
+      setRateFeedback({ text: 'No se pudo conectar con BCV en este momento.', severity: 'error' });
+    } finally {
+      setSyncingBcv(false);
+    }
+  };
   
   const queryClient = useQueryClient();
  
@@ -235,6 +281,70 @@ export default function SettingsPage() {
                 </Button>
               </Box>
             </form>
+          </Paper>
+
+          {/* Multimoneda y Tasa de Cambio */}
+          <Paper sx={{ p: 4, borderRadius: 4, mt: 3 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                <CurrencyIcon color="primary" />
+                <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                  Multimoneda y Tasa de Cambio (USD / Bs. VES)
+                </Typography>
+              </Box>
+              <Chip
+                size="small"
+                color={exchangeRateData?.provider === 'Manual' ? 'warning' : 'success'}
+                label={`Activa: ${Number(exchangeRateData?.rate || 0).toFixed(2)} Bs/USD (${exchangeRateData?.provider || 'BCV'})`}
+                sx={{ fontWeight: 700 }}
+              />
+            </Box>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+              El sistema opera en multimoneda (USD y Bolívares VES). Puedes fijar una tasa manual personalizada o sincronizarla con la tasa oficial del BCV.
+            </Typography>
+            {rateFeedback && (
+              <Alert severity={rateFeedback.severity} sx={{ mb: 2, borderRadius: 2 }} onClose={() => setRateFeedback(null)}>
+                {rateFeedback.text}
+              </Alert>
+            )}
+            <Grid container spacing={2} sx={{ alignItems: 'center' }}>
+              <Grid size={{ xs: 12, sm: 5 }}>
+                <TextField
+                  label="Tasa de Cambio (Bs. por 1 USD)"
+                  type="number"
+                  fullWidth
+                  size="small"
+                  value={manualRateInput}
+                  onChange={(e) => setManualRateInput(e.target.value)}
+                  slotProps={{ htmlInput: { step: '0.01', min: '0.01' } }}
+                />
+              </Grid>
+              <Grid size={{ xs: 12, sm: 7 }}>
+                <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+                  <Button
+                    variant="contained"
+                    startIcon={<SaveIcon />}
+                    disabled={saveManualRateMutation.isPending || !Number(manualRateInput) || Number(manualRateInput) <= 0}
+                    onClick={() => {
+                      const val = Number(manualRateInput);
+                      if (val > 0) saveManualRateMutation.mutate(val);
+                    }}
+                    sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none' }}
+                  >
+                    Guardar Tasa Manual
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    startIcon={<SyncIcon />}
+                    disabled={syncingBcv}
+                    onClick={handleSyncBcvRate}
+                    sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none' }}
+                  >
+                    {syncingBcv ? 'Sincronizando...' : 'Sincronizar BCV'}
+                  </Button>
+                </Box>
+              </Grid>
+            </Grid>
           </Paper>
         </Grid>
 

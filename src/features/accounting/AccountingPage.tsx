@@ -455,8 +455,8 @@ export default function AccountingPage() {
                           acc.code?.toLowerCase().includes(q) || 
                           acc.name?.toLowerCase().includes(q) ||
                           acc.type?.toLowerCase().includes(q);
-                      }).sort((a: any, b: any) => (a.code || '').localeCompare(b.code || '')).map((acc: any) => {
-                        const depth = (acc.code.match(/[.-]/g) || []).length;
+                      }).sort((a: any, b: any) => (a?.code || '').localeCompare(b?.code || '')).map((acc: any) => {
+                        const depth = ((acc?.code || '').match(/[.-]/g) || []).length;
                         const isMain = depth === 0;
                         return (
                         <TableRow key={acc.id} hover sx={{ '&:last-child td, &:last-child th': { border: 0 } }}>
@@ -467,25 +467,25 @@ export default function AccountingPage() {
                             fontSize: isMain ? '1.05rem' : '0.95rem',
                             pl: 2 + depth * 3
                           }}>
-                            {acc.code}
+                            {acc?.code || '—'}
                           </TableCell>
                           <TableCell sx={{ fontWeight: isMain ? 800 : 500, color: isMain ? 'text.primary' : 'text.secondary' }}>
-                            {acc.name}
+                            {acc?.name || '—'}
                           </TableCell>
                           <TableCell>
                             <Chip 
-                              label={acc.type} 
-                              color={getTypeColor(acc.type) as any} 
+                              label={acc?.type || 'Activo'} 
+                              color={getTypeColor(acc?.type) as any} 
                               size="small" 
                               sx={{ fontWeight: 700, borderRadius: '6px' }} 
                             />
                           </TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 800, fontSize: '1.05rem', color: acc.balance < 0 ? 'error.main' : 'success.main', pr: 4 }}>
-                            ${Math.abs(acc.balance).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <TableCell align="right" sx={{ fontWeight: 800, fontSize: '1.05rem', color: Number(acc?.balance || 0) < 0 ? 'error.main' : 'success.main', pr: 4 }}>
+                            ${Math.abs(Number(acc?.balance || 0)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             <Typography variant="caption" sx={{ ml: 0.5, fontWeight: 700, color: 'text.secondary' }}>
-                              {acc.type === 'Activo' || acc.type === 'Gasto' 
-                                ? (acc.balance >= 0 ? 'DB' : 'CR') 
-                                : (acc.balance >= 0 ? 'CR' : 'DB')
+                              {acc?.type === 'Activo' || acc?.type === 'Gasto' 
+                                ? (Number(acc?.balance || 0) >= 0 ? 'DB' : 'CR') 
+                                : (Number(acc?.balance || 0) >= 0 ? 'CR' : 'DB')
                               }
                             </Typography>
                           </TableCell>
@@ -601,19 +601,19 @@ export default function AccountingPage() {
                                   </TableRow>
                                 </TableHead>
                                 <TableBody>
-                                  {entry.details.map((detail: any) => (
+                                  {(entry.details || []).map((detail: any) => (
                                     <TableRow key={detail.id} hover sx={{ '&:last-child td, &:last-child th': { border: 0 } }}>
                                       <TableCell sx={{ pl: 3, fontFamily: 'monospace', fontWeight: 700, color: 'primary.main' }}>
-                                        {detail.account.code}
+                                        {detail?.account?.code || 'N/A'}
                                       </TableCell>
-                                      <TableCell sx={{ fontWeight: 600, pl: detail.credit > 0 ? 4 : 1 }}>
-                                        {detail.account.name}
+                                      <TableCell sx={{ fontWeight: 600, pl: Number(detail?.credit || 0) > 0 ? 4 : 1 }}>
+                                        {detail?.account?.name || 'Cuenta contable'}
                                       </TableCell>
-                                      <TableCell align="right" sx={{ fontWeight: 800, color: detail.debit > 0 ? 'text.primary' : 'grey.300' }}>
-                                        {detail.debit > 0 ? `$${detail.debit.toFixed(2)}` : '-'}
+                                      <TableCell align="right" sx={{ fontWeight: 800, color: Number(detail?.debit || 0) > 0 ? 'text.primary' : 'grey.300' }}>
+                                        {Number(detail?.debit || 0) > 0 ? `$${Number(detail.debit).toFixed(2)}` : '-'}
                                       </TableCell>
-                                      <TableCell align="right" sx={{ fontWeight: 800, pr: 3, color: detail.credit > 0 ? 'text.primary' : 'grey.300' }}>
-                                        {detail.credit > 0 ? `$${detail.credit.toFixed(2)}` : '-'}
+                                      <TableCell align="right" sx={{ fontWeight: 800, pr: 3, color: Number(detail?.credit || 0) > 0 ? 'text.primary' : 'grey.300' }}>
+                                        {Number(detail?.credit || 0) > 0 ? `$${Number(detail.credit).toFixed(2)}` : '-'}
                                       </TableCell>
                                     </TableRow>
                                   ))}
