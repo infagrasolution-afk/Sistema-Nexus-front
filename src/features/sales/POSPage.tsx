@@ -245,12 +245,23 @@ export default function POSPage() {
     }
   }, [warehouses]);
 
+  const resetSaleForm = () => {
+    setCart([]);
+    setFiscalData({ tax_id: '', name: '', phone: '', address: '' });
+    setGlobalDiscount(0);
+    setCustomInvoiceNumber('');
+    setCustomControlNumber('');
+    setSearchTerm('');
+    setPaymentMethod('cash');
+    setCurrency('USD');
+  };
+
   const createSaleMutation = useMutation({
     mutationFn: (saleData: any) => api.post('/sales/', saleData),
     onSuccess: (response, variables) => {
       if (variables.status === 'ON_HOLD') {
         alert(t('Venta puesta en espera'));
-        setCart([]);
+        resetSaleForm();
         queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
       } else {
         const tenantObj = useAppStore.getState().tenant;
@@ -308,9 +319,7 @@ export default function POSPage() {
             .catch(() => {});
         }
 
-        setCart([]);
-        setCustomInvoiceNumber('');
-        setCustomControlNumber('');
+        resetSaleForm();
         queryClient.invalidateQueries({ queryKey: ['sales'] });
       }
     },
@@ -324,7 +333,7 @@ export default function POSPage() {
         currency: currency
       });
       setOfflineCount(getOfflineSales().length);
-      setCart([]);
+      resetSaleForm();
       alert(
         "⚡ MODO CONTINGENCIA OFFLINE ACTIVADO\n\n" +
         "La conexión con el servidor falló o no hay internet. La venta ha sido registrada y guardada en este equipo local de forma segura.\n" +
@@ -337,7 +346,7 @@ export default function POSPage() {
     mutationFn: (saleId: number) => api.put(`/sales/${saleId}/complete?warehouse_id=${warehouseId || 1}`),
     onSuccess: () => {
       alert('Venta completada con éxito');
-      setCart([]);
+      resetSaleForm();
       queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       setOpenParkedDialog(false);
@@ -347,6 +356,7 @@ export default function POSPage() {
   const createCustomerMutation = useMutation({
     mutationFn: (data: any) => api.post('/sales/customers/fiscal', data),
     onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
       return res.data;
     }
   });
@@ -405,16 +415,27 @@ export default function POSPage() {
     setOpenFiscalDialog(true);
   };
 
+  const resolveCustomerId = async (): Promise<number | null> => {
+    const taxId = fiscalData.tax_id.trim();
+    const name = fiscalData.name.trim();
+    if (!taxId || !name) return 1;
+    try {
+      const res = await createCustomerMutation.mutateAsync({ ...fiscalData, tax_id: taxId, name });
+      return res.data.id;
+    } catch {
+      const existing = customers.find(
+        (c: any) => (c.tax_id || '').trim().toLowerCase() === taxId.toLowerCase()
+      );
+      if (existing) return existing.id;
+      return null;
+    }
+  };
+
   const handleProcessFiscalSale = async () => {
-    let customerId = 1; // Default
-    if (fiscalData.tax_id && fiscalData.name) {
-      try {
-        const res = await createCustomerMutation.mutateAsync(fiscalData);
-        customerId = res.data.id;
-      } catch (e) {
-        alert("Error procesando datos del cliente");
-        return;
-      }
+    const customerId = await resolveCustomerId();
+    if (customerId === null) {
+      alert("Error procesando datos del cliente");
+      return;
     }
     
     setOpenFiscalDialog(false);
@@ -499,10 +520,15 @@ export default function POSPage() {
     });
   };
 
-  const handleParkSale = () => {
+  const handleParkSale = async () => {
     if (!warehouseId || cart.length === 0) return;
+    const customerId = await resolveCustomerId();
+    if (customerId === null) {
+      alert("Error procesando datos del cliente");
+      return;
+    }
     createSaleMutation.mutate({
-      customer_id: 1,
+      customer_id: customerId,
       warehouse_id: warehouseId,
       payment_method: paymentMethod,
       currency: currency,
@@ -553,12 +579,24 @@ export default function POSPage() {
         });
       }
       try {
-        await api.put(`/sales/${sale.id}/cancel`);
+        await api.delete(`/sales/${sale.id}/on-hold`);
         queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
       } catch (e) {
         console.error(e);
       }
       setOpenParkedDialog(false);
+    }
+  };
+
+  const handleDeleteParkedSale = async (sale: any) => {
+    if (!confirm(`¿Eliminar de la lista de espera la Venta #${sale.id} (${sale.customer?.name || 'Consumidor Final'})?`)) {
+      return;
+    }
+    try {
+      await api.delete(`/sales/${sale.id}/on-hold`);
+      queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
+    } catch (e: any) {
+      alert(e.response?.data?.detail || 'No se pudo eliminar la venta en espera');
     }
   };
 
@@ -1477,9 +1515,14 @@ export default function POSPage() {
                 .map((sale: any) => (
                 <Box key={sale.id}>
                   <ListItem secondaryAction={
-                    <Box sx={{ display: 'flex', gap: 1 }}>
+                    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                       <Button variant="outlined" size="small" onClick={() => retakeParkedSaleToCart(sale)}>Retomar</Button>
                       <Button variant="contained" size="small" onClick={() => loadParkedSale(sale)}>Cobrar</Button>
+                      <Tooltip title="Borrar de lista de espera">
+                        <IconButton color="error" size="small" onClick={() => handleDeleteParkedSale(sale)}>
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
                     </Box>
                   }>
                     <ListItemText 

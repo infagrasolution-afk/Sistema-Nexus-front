@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, Grid, TextField, Button, 
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   IconButton, Divider, Autocomplete, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem, List, ListItem, ListItemText, CircularProgress
+  MenuItem, List, ListItem, ListItemText, CircularProgress, Tooltip
 } from '@mui/material';
 import { 
   ReceiptLongRounded as InvoiceIcon, 
@@ -113,14 +113,22 @@ export default function ManualBillingPage() {
     }
   }, [warehouses]);
 
+  const resetManualBillingForm = () => {
+    setItems([]);
+    setCustomerId(null);
+    setGlobalDiscount(0);
+    setCustomInvoiceNumber('');
+    setCustomControlNumber('');
+    setBudgetId('');
+    setPaymentMethod('cash');
+    setCurrency('USD');
+  };
+
   const createSaleMutation = useMutation({
     mutationFn: (saleData: any) => api.post('/sales/', saleData),
     onSuccess: (response, variables) => {
       if (variables?.status === 'ON_HOLD') {
-        setItems([]);
-        setCustomerId(null);
-        setCustomInvoiceNumber('');
-        setCustomControlNumber('');
+        resetManualBillingForm();
         queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
         alert('Factura puesta en espera correctamente.');
         return;
@@ -175,14 +183,10 @@ export default function ManualBillingPage() {
           .catch(() => {});
       }
 
-      setItems([]);
-      setCustomerId(null);
-      setCustomInvoiceNumber('');
-      setCustomControlNumber('');
       if (budgetId) {
         api.put(`/sales/budgets/${budgetId}/approve`).catch(e => console.error(e));
       }
-      setBudgetId('');
+      resetManualBillingForm();
       queryClient.invalidateQueries({ queryKey: ['sales'] });
     },
     onError: (_err: any, variables: any) => {
@@ -219,8 +223,7 @@ export default function ManualBillingPage() {
       };
       setLastEmittedSale(printableSale);
       executeFiscalEmission(emissionMode, printableSale, tenant, thermalWidth);
-      setItems([]);
-      setCustomerId(null);
+      resetManualBillingForm();
       alert(
         '⚡ FACTURA GUARDADA EN CONTINGENCIA OFFLINE\n\nNo hay conexión a internet en este momento, pero la factura fue impresa y guardada localmente de forma segura. Se enviará automáticamente a la Base de Datos apenas regrese el internet.'
       );
@@ -378,12 +381,24 @@ export default function ManualBillingPage() {
       if (sale.customer_id) setCustomerId(sale.customer_id);
       if (sale.warehouse_id) setWarehouseId(sale.warehouse_id);
       try {
-        await api.put(`/sales/${sale.id}/cancel`);
+        await api.delete(`/sales/${sale.id}/on-hold`);
         queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
       } catch (e) {
         console.error(e);
       }
       setOpenParkedDialog(false);
+    }
+  };
+
+  const handleDeleteParkedSale = async (sale: any) => {
+    if (!confirm(`¿Eliminar de la lista de espera la Factura #${sale.id} (${sale.customer?.name || 'Consumidor Final'})?`)) {
+      return;
+    }
+    try {
+      await api.delete(`/sales/${sale.id}/on-hold`);
+      queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
+    } catch (e: any) {
+      alert(e.response?.data?.detail || 'No se pudo eliminar la factura en espera');
     }
   };
 
@@ -953,13 +968,18 @@ export default function ManualBillingPage() {
                   <Box key={sale.id}>
                     <ListItem
                       secondaryAction={
-                        <Box sx={{ display: 'flex', gap: 1 }}>
+                        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                           <Button variant="outlined" size="small" onClick={() => handleRetakeParkedSale(sale)}>
                             Retomar
                           </Button>
                           <Button variant="contained" size="small" onClick={() => completeParkedMutation.mutate(sale.id)}>
                             Cobrar
                           </Button>
+                          <Tooltip title="Borrar de lista de espera">
+                            <IconButton color="error" size="small" onClick={() => handleDeleteParkedSale(sale)}>
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
                         </Box>
                       }
                     >
