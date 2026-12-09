@@ -47,6 +47,7 @@ export default function ManualBillingPage() {
   const [currency, setCurrency] = useState('USD');
   const [globalDiscount, setGlobalDiscount] = useState(0);
   const [exchangeRate, setExchangeRate] = useState(36.5);
+  const [rateInput, setRateInput] = useState('36.5');
   const [defaultPriceTier, setDefaultPriceTier] = useState<PriceTier>(1);
   const [emissionMode, setEmissionMode] = useState<EmissionMode>(
     (tenant?.settings?.default_emission_mode as EmissionMode) || 'digital'
@@ -68,6 +69,7 @@ export default function ManualBillingPage() {
       try {
         const res = await api.get('/inventory/exchange-rate');
         setExchangeRate(res.data.rate);
+        setRateInput(String(res.data.rate));
       } catch (e) {
         console.error(e);
       }
@@ -425,6 +427,24 @@ export default function ManualBillingPage() {
   // Total in VES (Bolívares)
   const totalLocal = total * exchangeRate;
 
+  const isVes = currency === 'LOCAL';
+  const fmtAmount = (usdVal: number) =>
+    isVes
+      ? `Bs. ${(usdVal * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : `$${usdVal.toFixed(2)}`;
+
+  const handleManualRateUpdate = async () => {
+    const val = Number(rateInput);
+    if (!isNaN(val) && val > 0 && val !== exchangeRate) {
+      setExchangeRate(val);
+      try {
+        await api.post('/inventory/exchange-rate', { rate: val, provider: 'Manual' });
+      } catch (e) {
+        console.error('Error guardando tasa manual', e);
+      }
+    }
+  };
+
   return (
     <Box sx={{ 
       display: 'flex', 
@@ -564,7 +584,7 @@ export default function ManualBillingPage() {
                 </Box>
                 <Autocomplete
                   options={products}
-                  getOptionLabel={(option: any) => `${option.sku} - ${option.name} (P1:$${Number(option.price || 0).toFixed(2)}${Number(option.price_2) > 0 ? ` | P2:$${Number(option.price_2).toFixed(2)}` : ''}${Number(option.price_3) > 0 ? ` | P3:$${Number(option.price_3).toFixed(2)}` : ''})`}
+                  getOptionLabel={(option: any) => `${option.sku} - ${option.name} (P1:${fmtAmount(Number(option.price || 0))}${Number(option.price_2) > 0 ? ` | P2:${fmtAmount(Number(option.price_2))}` : ''}${Number(option.price_3) > 0 ? ` | P3:${fmtAmount(Number(option.price_3))}` : ''})`}
                   sx={{ width: { xs: '100%', sm: 360 } }}
                   onChange={(_, newValue) => handleAddItem(newValue)}
                   renderInput={(params) => (
@@ -585,7 +605,7 @@ export default function ManualBillingPage() {
                       <TableCell sx={{ fontWeight: 800, py: 1.5, minWidth: 210 }}>Producto</TableCell>
                       <TableCell align="center" sx={{ fontWeight: 800, width: 78 }}>Cant.</TableCell>
                       <TableCell align="center" sx={{ fontWeight: 800, minWidth: 125 }}>Nivel Precio</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 800, width: 105 }}>Precio ($)</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 800, width: 105 }}>Precio ({isVes ? 'Bs.' : '$'})</TableCell>
                       <TableCell align="center" sx={{ fontWeight: 800, width: 76 }}>Desc %</TableCell>
                       <TableCell align="right" sx={{ fontWeight: 800, minWidth: 96 }}>Subtotal</TableCell>
                       <TableCell align="center" sx={{ fontWeight: 800, width: 56 }}>Acción</TableCell>
@@ -628,19 +648,20 @@ export default function ManualBillingPage() {
                             onChange={(e) => handleItemPriceTierChange(index, Number(e.target.value) as PriceTier)}
                             sx={{ minWidth: 92, '& .MuiOutlinedInput-root': { borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700 } }}
                           >
-                            <MenuItem value={1}>P1 (${Number(item.price_1 || item.unit_price || 0).toFixed(2)})</MenuItem>
-                            <MenuItem value={2}>P2 (${Number(item.price_2 > 0 ? item.price_2 : (item.price_1 || item.unit_price || 0)).toFixed(2)})</MenuItem>
-                            <MenuItem value={3}>P3 (${Number(item.price_3 > 0 ? item.price_3 : (item.price_1 || item.unit_price || 0)).toFixed(2)})</MenuItem>
+                            <MenuItem value={1}>P1 ({fmtAmount(Number(item.price_1 || item.unit_price || 0))})</MenuItem>
+                            <MenuItem value={2}>P2 ({fmtAmount(Number(item.price_2 > 0 ? item.price_2 : (item.price_1 || item.unit_price || 0)))})</MenuItem>
+                            <MenuItem value={3}>P3 ({fmtAmount(Number(item.price_3 > 0 ? item.price_3 : (item.price_1 || item.unit_price || 0)))})</MenuItem>
                           </TextField>
                         </TableCell>
                         <TableCell align="right">
                           <TextField 
                             type="number" 
                             size="small" 
-                            value={item.unit_price}
+                            value={isVes ? Number((item.unit_price * exchangeRate).toFixed(2)) : item.unit_price}
                             onChange={(e) => {
                               const newItems = [...items];
-                              newItems[index].unit_price = Number(e.target.value);
+                              const rawVal = Number(e.target.value) || 0;
+                              newItems[index].unit_price = isVes && exchangeRate > 0 ? rawVal / exchangeRate : rawVal;
                               setItems(newItems);
                             }}
                             slotProps={{ 
@@ -672,10 +693,10 @@ export default function ManualBillingPage() {
                         <TableCell align="right" sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}>
                           {item.discount > 0 && (
                             <Typography variant="caption" sx={{ textDecoration: 'line-through', color: 'text.secondary', display: 'block' }}>
-                              ${(item.quantity * item.unit_price).toFixed(2)}
+                              {fmtAmount(item.quantity * item.unit_price)}
                             </Typography>
                           )}
-                          ${(item.quantity * item.unit_price * (1 - (item.discount || 0) / 100)).toFixed(2)}
+                          {fmtAmount(item.quantity * item.unit_price * (1 - (item.discount || 0) / 100))}
                         </TableCell>
                         <TableCell align="center">
                           <IconButton size="small" color="error" onClick={() => setItems(items.filter((_, i) => i !== index))}>
@@ -720,8 +741,8 @@ export default function ManualBillingPage() {
                 </TextField>
               </Box>
 
-              {/* Currency Select */}
-              <Box sx={{ mb: 2 }}>
+              {/* Currency Select & Editable Exchange Rate */}
+              <Box sx={{ mb: 2, display: 'flex', gap: 1 }}>
                 <TextField
                   select
                   fullWidth
@@ -729,11 +750,23 @@ export default function ManualBillingPage() {
                   label="Moneda de Pago"
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
-                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}
+                  sx={{ flex: 1, '& .MuiOutlinedInput-root': { borderRadius: '12px' } }}
                 >
                   <MenuItem value="USD">Divisas (USD)</MenuItem>
                   <MenuItem value="LOCAL">Bolívares (VES)</MenuItem>
                 </TextField>
+                <TextField
+                  size="small"
+                  label="Tasa (Bs/$)"
+                  type="number"
+                  value={rateInput}
+                  onChange={(e) => setRateInput(e.target.value)}
+                  onBlur={handleManualRateUpdate}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleManualRateUpdate();
+                  }}
+                  sx={{ width: 120, '& .MuiOutlinedInput-root': { borderRadius: '12px', fontWeight: 700 } }}
+                />
               </Box>
 
               {/* Global Discount input */}
@@ -814,7 +847,7 @@ export default function ManualBillingPage() {
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography variant="body2" color="text.secondary">Subtotal Bruto:</Typography>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  ${items.reduce((acc, item) => acc + (item.quantity * item.unit_price), 0).toFixed(2)}
+                  {fmtAmount(items.reduce((acc, item) => acc + (item.quantity * item.unit_price), 0))}
                 </Typography>
               </Box>
 
@@ -822,25 +855,25 @@ export default function ManualBillingPage() {
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                   <Typography variant="body2" color="error.main">Descuentos:</Typography>
                   <Typography variant="body2" color="error.main" sx={{ fontWeight: 600 }}>
-                    -${(items.reduce((acc, item) => acc + (item.quantity * item.unit_price), 0) - subtotal).toFixed(2)}
+                    -{fmtAmount(items.reduce((acc, item) => acc + (item.quantity * item.unit_price), 0) - subtotal)}
                   </Typography>
                 </Box>
               )}
 
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography variant="body2" color="text.secondary">Base Imponible:</Typography>
-                <Typography variant="body2" sx={{ fontWeight: 700 }}>${subtotal.toFixed(2)}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>{fmtAmount(subtotal)}</Typography>
               </Box>
 
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography variant="body2" color="text.secondary">IVA (16%):</Typography>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>${tax.toFixed(2)}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmtAmount(tax)}</Typography>
               </Box>
 
               {igtf > 0 && (
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                   <Typography variant="body2" color="warning.dark" sx={{ fontWeight: 600 }}>IGTF (3% Divisas):</Typography>
-                  <Typography variant="body2" color="warning.dark" sx={{ fontWeight: 700 }}>${igtf.toFixed(2)}</Typography>
+                  <Typography variant="body2" color="warning.dark" sx={{ fontWeight: 700 }}>{fmtAmount(igtf)}</Typography>
                 </Box>
               )}
 

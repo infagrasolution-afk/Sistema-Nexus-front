@@ -532,7 +532,7 @@ export default function POSPage() {
       warehouse_id: warehouseId,
       payment_method: paymentMethod,
       currency: currency,
-      exchange_rate: currency === 'USD' ? 1 : exchangeRate,
+      exchange_rate: exchangeRate,
       cash_session_id: cashSession?.id,
       status: "ON_HOLD",
       details: cart.map(item => ({
@@ -633,6 +633,12 @@ export default function POSPage() {
   
   // Total in VES (Bolívares)
   const totalLocal = totalUSD * exchangeRate;
+
+  const isVes = currency === 'LOCAL';
+  const fmtAmount = (usdVal: number) =>
+    isVes
+      ? `Bs. ${(usdVal * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : `$${usdVal.toFixed(2)}`;
 
   return (
     <Box sx={{ width: '100%', px: { xs: 2.5, sm: 4, md: 6 }, py: { xs: 2, md: 3 } }}>
@@ -973,10 +979,10 @@ export default function POSPage() {
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
                               <Box sx={{ textAlign: 'right' }}>
                                 <Typography variant="subtitle2" color="primary.main" sx={{ fontWeight: 800, lineHeight: 1.1 }}>
-                                  ${unitP.toFixed(2)}
+                                  {fmtAmount(unitP)}
                                 </Typography>
                                 <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
-                                  {(unitP * exchangeRate).toFixed(2)} Bs
+                                  {isVes ? `$${unitP.toFixed(2)}` : `${(unitP * exchangeRate).toFixed(2)} Bs`}
                                 </Typography>
                               </Box>
                               <Button
@@ -1077,7 +1083,7 @@ export default function POSPage() {
                             +
                           </Button>
                           <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
-                            x ${item.price.toFixed(2)}
+                            x {fmtAmount(item.price)}
                           </Typography>
 
                           <TextField
@@ -1088,9 +1094,9 @@ export default function POSPage() {
                             onChange={(e) => handleCartItemTierChange(idx, Number(e.target.value) as PriceTier)}
                             sx={{ ml: 1, minWidth: 48, '& .MuiInputBase-root': { fontSize: '0.72rem', fontWeight: 800, color: 'primary.main' } }}
                           >
-                            <MenuItem value={1}>P1 (${Number(item.price_1 || item.price).toFixed(2)})</MenuItem>
-                            <MenuItem value={2}>P2 (${Number(item.price_2 > 0 ? item.price_2 : (item.price_1 || item.price)).toFixed(2)})</MenuItem>
-                            <MenuItem value={3}>P3 (${Number(item.price_3 > 0 ? item.price_3 : (item.price_1 || item.price)).toFixed(2)})</MenuItem>
+                            <MenuItem value={1}>P1 ({fmtAmount(Number(item.price_1 || item.price))})</MenuItem>
+                            <MenuItem value={2}>P2 ({fmtAmount(Number(item.price_2 > 0 ? item.price_2 : (item.price_1 || item.price)))})</MenuItem>
+                            <MenuItem value={3}>P3 ({fmtAmount(Number(item.price_3 > 0 ? item.price_3 : (item.price_1 || item.price)))})</MenuItem>
                           </TextField>
                           
                           <TextField
@@ -1112,11 +1118,11 @@ export default function POSPage() {
                     <Box sx={{ textAlign: 'right', mr: 2 }}>
                       {item.discount > 0 && (
                         <Typography variant="caption" sx={{ textDecoration: 'line-through', color: 'text.secondary', display: 'block' }}>
-                          ${(item.price * item.qty).toFixed(2)}
+                          {fmtAmount(item.price * item.qty)}
                         </Typography>
                       )}
                       <Typography sx={{ fontWeight: 800, fontSize: '0.95rem' }}>
-                        ${(item.price * item.qty * (1 - item.discount / 100)).toFixed(2)}
+                        {fmtAmount(item.price * item.qty * (1 - item.discount / 100))}
                       </Typography>
                     </Box>
                   </ListItem>
@@ -1187,7 +1193,7 @@ export default function POSPage() {
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                 <Typography variant="body2" color="text.secondary">Subtotal Bruto:</Typography>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  ${cart.reduce((acc, item) => acc + (item.price * item.qty), 0).toFixed(2)}
+                  {fmtAmount(cart.reduce((acc, item) => acc + (item.price * item.qty), 0))}
                 </Typography>
               </Box>
 
@@ -1195,25 +1201,25 @@ export default function POSPage() {
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                   <Typography variant="body2" color="error.main">Descuentos:</Typography>
                   <Typography variant="body2" color="error.main" sx={{ fontWeight: 600 }}>
-                    -${(cart.reduce((acc, item) => acc + (item.price * item.qty), 0) - subtotalUSD).toFixed(2)}
+                    -{fmtAmount(cart.reduce((acc, item) => acc + (item.price * item.qty), 0) - subtotalUSD)}
                   </Typography>
                 </Box>
               )}
 
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                 <Typography variant="body2" color="text.secondary">Base Imponible:</Typography>
-                <Typography variant="body2" sx={{ fontWeight: 700 }}>${subtotalUSD.toFixed(2)}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>{fmtAmount(subtotalUSD)}</Typography>
               </Box>
 
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                 <Typography variant="body2" color="text.secondary">IVA (16%):</Typography>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>${taxUSD.toFixed(2)}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmtAmount(taxUSD)}</Typography>
               </Box>
 
               {igtfUSD > 0 && (
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                   <Typography variant="body2" color="warning.dark" sx={{ fontWeight: 600 }}>IGTF (3% Divisas):</Typography>
-                  <Typography variant="body2" color="warning.dark" sx={{ fontWeight: 700 }}>${igtfUSD.toFixed(2)}</Typography>
+                  <Typography variant="body2" color="warning.dark" sx={{ fontWeight: 700 }}>{fmtAmount(igtfUSD)}</Typography>
                 </Box>
               )}
 
