@@ -4,7 +4,7 @@ import {
   ListItem, ListItemText, Divider, IconButton, MenuItem,
   ToggleButton, ToggleButtonGroup, Tooltip, Dialog, 
   DialogTitle, DialogContent, DialogActions, Chip, CircularProgress,
-  Card, CardContent, InputAdornment, Avatar
+  Card, InputAdornment, Avatar
 } from '@mui/material';
 import { 
   SearchRounded as SearchIcon, 
@@ -132,6 +132,7 @@ export default function POSPage() {
   const [openFiscalDialog, setOpenFiscalDialog] = useState(false);
   const [openParkedDialog, setOpenParkedDialog] = useState(false);
   const [parkedSearch, setParkedSearch] = useState('');
+  const [showAllCatalog, setShowAllCatalog] = useState(false);
   
   // Estado de contingencia Offline
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -570,10 +571,15 @@ export default function POSPage() {
     }
   };
 
-  const filteredProducts = products.filter((p: any) => 
-    p.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    p.sku.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredProducts = products.filter((p: any) => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.sku || '').toLowerCase().includes(q) ||
+      (p.barcode || '').toLowerCase().includes(q)
+    );
+  });
 
   // Sum of items after per-product discounts
   const subtotalBeforeGlobalDiscountUSD = cart.reduce(
@@ -786,123 +792,213 @@ export default function POSPage() {
       
       <Grid container spacing={4}>
         <Grid size={{ xs: 12, md: 8 }}>
-          <Paper elevation={1} sx={{ p: 2.5, borderRadius: 3, mb: 3, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+          {/* Paso 1: Datos del Cliente primero */}
+          <Paper elevation={1} sx={{ p: 2, borderRadius: 3, mb: 2, border: '1px solid', borderColor: 'divider' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5, mb: 1.5 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 800, color: 'primary.main', display: 'flex', alignItems: 'center', gap: 0.8 }}>
+                <PersonAddIcon fontSize="small" />
+                1. Datos del Cliente
+              </Typography>
+              <Chip
+                size="small"
+                color={fiscalData.tax_id ? 'primary' : 'default'}
+                variant={fiscalData.tax_id ? 'filled' : 'outlined'}
+                label={fiscalData.name ? `${fiscalData.name} (${fiscalData.tax_id || 'S/R'})` : 'Consumidor Final (V-00000000-0)'}
+                sx={{ fontWeight: 700 }}
+              />
+            </Box>
+            <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Autocomplete
+                size="small"
+                sx={{ flex: 1, minWidth: 240 }}
+                options={customers}
+                getOptionLabel={(option: any) => `${option.name} (${option.tax_id})`}
+                value={customers.find((c: any) => c.tax_id === fiscalData.tax_id) || null}
+                onChange={(_, newValue: any) => {
+                  if (newValue) {
+                    setFiscalData({
+                      tax_id: newValue.tax_id || '',
+                      name: newValue.name || '',
+                      phone: newValue.phone || '',
+                      address: newValue.address || '',
+                    });
+                  } else {
+                    setFiscalData({ tax_id: '', name: '', phone: '', address: '' });
+                  }
+                }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label="Buscar Cliente (Nombre o RIF / C.I.)"
+                    placeholder="Escribe para seleccionar cliente..."
+                  />
+                )}
+                noOptionsText="Sin coincidencias — usa Nuevo Cliente"
+              />
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setFiscalData({ tax_id: '', name: '', phone: '', address: '' })}
+                sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none', height: 40 }}
+              >
+                Consumidor Final
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                color="secondary"
+                startIcon={<PersonAddIcon />}
+                onClick={() => setOpenFiscalDialog(true)}
+                sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none', height: 40 }}
+              >
+                Nuevo / Editar
+              </Button>
+            </Box>
+          </Paper>
+
+          {/* Paso 2: Buscador rápido de productos */}
+          <Paper elevation={1} sx={{ p: 2, borderRadius: 3, mb: 2, display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
             <TextField 
               sx={{ flex: 1, minWidth: 220 }}
               size="small"
-              placeholder={t('Search products') + "..."} 
+              placeholder="Buscar producto por nombre, SKU o código (Enter para agregar)..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchTerm.trim()) {
+                  const firstAvail = filteredProducts.find((p: any) => p.stock > 0);
+                  if (firstAvail) {
+                    addToCart(firstAvail);
+                    setSearchTerm('');
+                  }
+                }
+              }}
               slotProps={{ input: { startAdornment: <SearchIcon sx={{ color: 'text.secondary', mr: 1 }} /> } }}
             />
             <TextField
               select
               size="small"
-              label="Nivel de Precio Activo"
+              label="Nivel de Precio"
               value={defaultPriceTier}
               onChange={(e) => handleGlobalPriceTierChange(Number(e.target.value) as PriceTier)}
-              sx={{ minWidth: 230 }}
+              sx={{ minWidth: 200 }}
             >
-              <MenuItem value={1}>🏷️ Precio 1 (Por Defecto / Detal)</MenuItem>
-              <MenuItem value={2}>📦 Precio 2 (Mayor / Especial)</MenuItem>
-              <MenuItem value={3}>💎 Precio 3 (Distribuidor / VIP)</MenuItem>
+              <MenuItem value={1}>🏷️ Precio 1 (Detal)</MenuItem>
+              <MenuItem value={2}>📦 Precio 2 (Mayor)</MenuItem>
+              <MenuItem value={3}>💎 Precio 3 (VIP)</MenuItem>
             </TextField>
+            <Button
+              size="small"
+              variant={showAllCatalog ? 'contained' : 'outlined'}
+              onClick={() => setShowAllCatalog((prev) => !prev)}
+              sx={{ borderRadius: 2, fontWeight: 700, textTransform: 'none', height: 40 }}
+            >
+              {showAllCatalog ? 'Ocultar Lista' : `Ver Lista (${products.length})`}
+            </Button>
           </Paper>
 
-          <Grid container spacing={2.5}>
-            {filteredProducts.map((prod: any) => (
-              <Grid size={{ xs: 12, sm: 6, md: 4 }} key={prod.id}>
-                <Card 
-                  elevation={0} 
-                  sx={{ 
-                    borderRadius: '16px', 
-                    border: '1.5px solid', 
-                    borderColor: 'divider', 
-                    cursor: prod.stock > 0 ? 'pointer' : 'not-allowed', 
-                    position: 'relative',
-                    overflow: 'hidden',
-                    height: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    opacity: prod.stock > 0 ? 1 : 0.65,
-                    transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)', 
-                    '&:hover': prod.stock > 0 ? { 
-                      borderColor: 'primary.main', 
-                      boxShadow: '0 8px 24px rgba(37, 99, 235, 0.12)',
-                      transform: 'translateY(-4px)'
-                    } : {}
-                  }}
-                  onClick={() => {
-                    if (prod.stock > 0) {
-                      addToCart(prod);
-                    }
-                  }}
-                >
-                  <Box sx={{ 
-                    height: '75px', 
-                    background: 'linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%)', 
-                    color: 'white', 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    px: 2,
-                    position: 'relative'
-                  }}>
-                    <Avatar sx={{ bgcolor: 'rgba(255,255,255,0.25)', color: 'white', width: 36, height: 36, fontWeight: 800, fontSize: '0.9rem' }}>
-                      {prod.name.substring(0, 2).toUpperCase()}
-                    </Avatar>
-                    <Box sx={{ ml: 1.5, overflow: 'hidden' }}>
-                      <Typography variant="subtitle2" sx={{ fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.85rem' }}>
-                        {prod.name}
-                      </Typography>
-                      <Typography variant="caption" sx={{ opacity: 0.8, display: 'block', fontSize: '0.75rem' }}>
-                        SKU: {prod.sku}
-                      </Typography>
-                      {(prod.default_warehouse_name || prod.location_aisle || prod.location_shelf || prod.location_other) && (
-                        <Typography variant="caption" sx={{ opacity: 0.9, display: 'block', fontSize: '0.68rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          📍 {[
-                            prod.default_warehouse_name,
-                            prod.location_aisle ? `P:${prod.location_aisle}` : '',
-                            prod.location_shelf ? `E:${prod.location_shelf}` : '',
-                            prod.location_other || '',
-                          ].filter(Boolean).join(' • ')}
-                        </Typography>
-                      )}
-                    </Box>
-                  </Box>
-                  
-                  <CardContent sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', p: 2 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                      <Chip 
-                        size="small"
-                        label={prod.stock <= 0 ? 'Agotado' : (prod.stock <= prod.min_stock ? `Bajo Stock (${prod.stock})` : `En Stock (${prod.stock})`)} 
-                        color={prod.stock <= 0 ? 'error' : (prod.stock <= prod.min_stock ? 'warning' : 'success')} 
-                        sx={{ fontWeight: 700, borderRadius: '6px', fontSize: '0.75rem', height: '22px' }}
-                      />
-                    </Box>
-                    
-                    <Box sx={{ mt: 'auto' }}>
-                      <Typography variant="h6" color="primary.main" sx={{ fontWeight: 850, lineHeight: 1.1, fontSize: '1.15rem' }}>
-                        ${getProductPriceByTier(prod, defaultPriceTier).toFixed(2)}
-                        {defaultPriceTier > 1 && (
-                          <Chip label={`P${defaultPriceTier}`} size="small" color="secondary" sx={{ ml: 1, height: 18, fontSize: '0.65rem', fontWeight: 800 }} />
-                        )}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700, fontSize: '0.75rem', display: 'block' }}>
-                        ≈ {(getProductPriceByTier(prod, defaultPriceTier) * exchangeRate).toFixed(2)} VES
-                      </Typography>
-                      {(Number(prod.price_2) > 0 || Number(prod.price_3) > 0) && (
-                        <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem', display: 'block', mt: 0.3 }}>
-                          P1: ${Number(prod.price || 0).toFixed(2)}
-                          {Number(prod.price_2) > 0 ? ` | P2: $${Number(prod.price_2).toFixed(2)}` : ''}
-                          {Number(prod.price_3) > 0 ? ` | P3: $${Number(prod.price_3).toFixed(2)}` : ''}
-                        </Typography>
-                      )}
-                    </Box>
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
+          {/* Resultados compactos de búsqueda / lista */}
+          {(!searchTerm.trim() && !showAllCatalog) ? (
+            <Paper
+              elevation={0}
+              sx={{
+                p: 4,
+                borderRadius: 3,
+                border: '1px dashed',
+                borderColor: 'divider',
+                textAlign: 'center',
+                bgcolor: 'background.paper',
+              }}
+            >
+              <SearchIcon sx={{ fontSize: 40, color: 'text.disabled', mb: 1 }} />
+              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                Busca un producto por nombre, SKU o código de barras
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Al escribir aparecerán las coincidencias en formato compacto, o pulsa <strong>Ver Lista</strong> si deseas explorar el catálogo.
+              </Typography>
+            </Paper>
+          ) : (
+            <Paper elevation={0} sx={{ borderRadius: 3, border: '1px solid', borderColor: 'divider', overflow: 'hidden' }}>
+              <List disablePadding sx={{ maxHeight: 460, overflowY: 'auto' }}>
+                {filteredProducts.length === 0 ? (
+                  <ListItem sx={{ py: 3, justifyContent: 'center' }}>
+                    <Typography color="text.secondary">No se encontraron productos que coincidan con "{searchTerm}".</Typography>
+                  </ListItem>
+                ) : (
+                  filteredProducts.map((prod: any) => {
+                    const unitP = getProductPriceByTier(prod, defaultPriceTier);
+                    const hasStock = prod.stock > 0;
+                    return (
+                      <Box key={prod.id}>
+                        <ListItem
+                          onClick={() => { if (hasStock) addToCart(prod); }}
+                          sx={{
+                            py: 1,
+                            px: 2,
+                            cursor: hasStock ? 'pointer' : 'not-allowed',
+                            opacity: hasStock ? 1 : 0.55,
+                            '&:hover': hasStock ? { bgcolor: 'action.hover' } : {},
+                          }}
+                          secondaryAction={
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                              <Box sx={{ textAlign: 'right' }}>
+                                <Typography variant="subtitle2" color="primary.main" sx={{ fontWeight: 800, lineHeight: 1.1 }}>
+                                  ${unitP.toFixed(2)}
+                                </Typography>
+                                <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
+                                  {(unitP * exchangeRate).toFixed(2)} Bs
+                                </Typography>
+                              </Box>
+                              <Button
+                                size="small"
+                                variant="contained"
+                                disabled={!hasStock}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (hasStock) addToCart(prod);
+                                }}
+                                sx={{ minWidth: 36, px: 1.2, borderRadius: 1.5, fontWeight: 800, textTransform: 'none' }}
+                              >
+                                +
+                              </Button>
+                            </Box>
+                          }
+                        >
+                          <ListItemText
+                            primary={
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, pr: 12, flexWrap: 'wrap' }}>
+                                <Typography variant="body2" sx={{ fontWeight: 700 }}>{prod.name}</Typography>
+                                <Chip
+                                  size="small"
+                                  label={prod.stock <= 0 ? 'Agotado' : `Stock: ${prod.stock}`}
+                                  color={prod.stock <= 0 ? 'error' : (prod.stock <= prod.min_stock ? 'warning' : 'success')}
+                                  sx={{ height: 20, fontSize: '0.68rem', fontWeight: 700 }}
+                                />
+                              </Box>
+                            }
+                            secondary={
+                              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', pr: 12 }}>
+                                SKU: {prod.sku}
+                                {(prod.default_warehouse_name || prod.location_aisle || prod.location_shelf || prod.location_other) &&
+                                  ` • 📍 ${[
+                                    prod.default_warehouse_name,
+                                    prod.location_aisle ? `P:${prod.location_aisle}` : '',
+                                    prod.location_shelf ? `E:${prod.location_shelf}` : '',
+                                    prod.location_other || '',
+                                  ].filter(Boolean).join(' / ')}`}
+                              </Typography>
+                            }
+                          />
+                        </ListItem>
+                        <Divider />
+                      </Box>
+                    );
+                  })
+                )}
+              </List>
+            </Paper>
+          )}
         </Grid>
 
         <Grid size={{ xs: 12, md: 4 }}>
