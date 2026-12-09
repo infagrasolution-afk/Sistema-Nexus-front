@@ -37,7 +37,6 @@ import {
   executeFiscalEmission,
   printThermalTicketVenezuela,
   printDigitalInvoiceVenezuela,
-  fetchSaleDigitalInvoiceJson,
   sendSaleToDigitalProviderApi,
   type PrintableSaleData
 } from '../../utils/venezuelaFiscalPrint';
@@ -88,37 +87,6 @@ export default function POSPage() {
   const [customInvoiceNumber, setCustomInvoiceNumber] = useState('');
   const [customControlNumber, setCustomControlNumber] = useState('');
   const [lastEmittedSale, setLastEmittedSale] = useState<PrintableSaleData | null>(null);
-  const [jsonModalData, setJsonModalData] = useState<any>(null);
-  const [sendingToApi, setSendingToApi] = useState(false);
-
-  const handleViewSeniatJson = async () => {
-    if (!lastEmittedSale) return;
-    const payload = await fetchSaleDigitalInvoiceJson(lastEmittedSale, useAppStore.getState().tenant);
-    setJsonModalData({ title: `JSON Fiscal SENIAT — Factura #${lastEmittedSale.invoiceNumber}`, data: payload });
-  };
-
-  const handleTransmitDigitalInvoice = async () => {
-    if (!lastEmittedSale) return;
-    setSendingToApi(true);
-    try {
-      const res = await sendSaleToDigitalProviderApi(lastEmittedSale.id);
-      if (res.control_number) {
-        setLastEmittedSale({
-          ...lastEmittedSale,
-          controlNumber: res.control_number,
-          invoiceNumber: res.fiscal_invoice_number || lastEmittedSale.invoiceNumber
-        });
-      }
-      setJsonModalData({
-        title: `Transmisión API REST Imprenta Digital — Factura #${lastEmittedSale.invoiceNumber}`,
-        data: res
-      });
-    } catch (err: any) {
-      alert(err.response?.data?.detail || 'Error al enviar el JSON a la API del proveedor');
-    } finally {
-      setSendingToApi(false);
-    }
-  };
   const [globalDiscount, setGlobalDiscount] = useState(0); // global discount %
   const [warehouseId, setWarehouseId] = useState<number | ''>('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -316,6 +284,29 @@ export default function POSPage() {
         };
         setLastEmittedSale(printableSale);
         executeFiscalEmission(emissionMode, printableSale, tenantObj, thermalWidth);
+
+        if (
+          (emissionMode === 'digital' || emissionMode === 'ambos') &&
+          tenantObj?.settings?.digital_invoice_api?.enabled &&
+          tenantObj?.settings?.digital_invoice_api?.endpoint_url &&
+          tenantObj?.settings?.digital_invoice_api?.auto_send_on_sale === false
+        ) {
+          sendSaleToDigitalProviderApi(response.data.id)
+            .then((res) => {
+              if (res?.control_number || res?.fiscal_invoice_number) {
+                setLastEmittedSale((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        controlNumber: res.control_number || prev.controlNumber,
+                        invoiceNumber: res.fiscal_invoice_number || prev.invoiceNumber,
+                      }
+                    : prev
+                );
+              }
+            })
+            .catch(() => {});
+        }
 
         setCart([]);
         setCustomInvoiceNumber('');
@@ -1246,27 +1237,6 @@ export default function POSPage() {
                       Factura Digital
                     </Button>
                   </Box>
-                  <Box sx={{ display: 'flex', gap: 1, mt: 0.8 }}>
-                    <Button
-                      size="small"
-                      variant="contained"
-                      color="secondary"
-                      disabled={sendingToApi}
-                      onClick={handleTransmitDigitalInvoice}
-                      sx={{ flex: 1, fontSize: '0.68rem', fontWeight: 700, textTransform: 'none' }}
-                    >
-                      {sendingToApi ? 'Enviando...' : '🚀 Enviar API Digital'}
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="secondary"
-                      onClick={handleViewSeniatJson}
-                      sx={{ flex: 1, fontSize: '0.68rem', fontWeight: 700, textTransform: 'none' }}
-                    >
-                      🧩 JSON SENIAT
-                    </Button>
-                  </Box>
                 </Box>
               )}
 
@@ -1538,40 +1508,6 @@ export default function POSPage() {
         onClose={() => setCloseRegisterDialog(false)} 
         session={cashSession}
       />
-
-      <Dialog open={Boolean(jsonModalData)} onClose={() => setJsonModalData(null)} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ fontWeight: 800 }}>{jsonModalData?.title}</DialogTitle>
-        <DialogContent dividers>
-          <Box
-            component="pre"
-            sx={{
-              p: 2,
-              borderRadius: 2,
-              bgcolor: '#0f172a',
-              color: '#e2e8f0',
-              fontSize: '0.75rem',
-              overflowX: 'auto',
-              maxHeight: 420,
-            }}
-          >
-            {JSON.stringify(jsonModalData?.data, null, 2)}
-          </Box>
-        </DialogContent>
-        <DialogActions sx={{ p: 2 }}>
-          <Button
-            variant="outlined"
-            onClick={() => {
-              navigator.clipboard.writeText(JSON.stringify(jsonModalData?.data, null, 2));
-              alert('JSON copiado al portapapeles');
-            }}
-          >
-            Copiar JSON
-          </Button>
-          <Button variant="contained" onClick={() => setJsonModalData(null)}>
-            Cerrar
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 }
