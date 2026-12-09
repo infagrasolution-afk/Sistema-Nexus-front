@@ -1505,14 +1505,17 @@ export default function POSPage() {
                 .filter((sale: any) => {
                   const q = parkedSearch.trim().toLowerCase();
                   if (!q) return true;
+                  const cust = sale.customer || customers.find((c: any) => c.id === sale.customer_id);
                   return (
                     String(sale.id).includes(q) ||
-                    (sale.customer?.name || '').toLowerCase().includes(q) ||
-                    (sale.customer?.tax_id || '').toLowerCase().includes(q) ||
+                    (cust?.name || '').toLowerCase().includes(q) ||
+                    (cust?.tax_id || '').toLowerCase().includes(q) ||
                     String(sale.total || '').includes(q)
                   );
                 })
-                .map((sale: any) => (
+                .map((sale: any) => {
+                  const cust = sale.customer || customers.find((c: any) => c.id === sale.customer_id);
+                  return (
                 <Box key={sale.id}>
                   <ListItem secondaryAction={
                     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
@@ -1526,13 +1529,14 @@ export default function POSPage() {
                     </Box>
                   }>
                     <ListItemText 
-                      primary={`Venta #${sale.id} • ${sale.customer?.name || 'Consumidor Final'} (${new Date(sale.created_at).toLocaleTimeString()})`}
+                      primary={`Venta #${sale.id} • ${cust?.name || 'Consumidor Final'} (${new Date(sale.created_at).toLocaleTimeString()})`}
                       secondary={`Subtotal: $${Number(sale.subtotal || 0).toFixed(2)} | Total: $${Number(sale.total || 0).toFixed(2)}`}
                     />
                   </ListItem>
                   <Divider />
                 </Box>
-              ))}
+                  );
+                })}
             </List>
           )}
         </DialogContent>
