@@ -59,7 +59,7 @@ export const ALL_ERP_MODULES: NavModuleGroup[] = [
     reqId: 'sales',
     subModules: [
       { id: 'pos', title: 'Punto de Venta (POS)', path: '/sales', icon: PointOfSale },
-      { id: 'manual_billing', title: 'Facturación SENIAT', path: '/sales/manual-billing', icon: Receipt },
+      { id: 'manual_billing', title: 'Facturación Manual', path: '/sales/manual-billing', icon: Receipt },
       { id: 'budgets', title: 'Presupuestos', path: '/sales/budgets', icon: RequestQuote },
       { id: 'delivery_notes', title: 'Notas de Entrega', path: '/sales/delivery-notes', icon: LocalShipping },
       { id: 'customers', title: 'Clientes', path: '/sales/customers', icon: People },

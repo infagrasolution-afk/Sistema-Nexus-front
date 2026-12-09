@@ -131,6 +131,7 @@ export default function POSPage() {
   const [closeRegisterDialog, setCloseRegisterDialog] = useState(false);
   const [openFiscalDialog, setOpenFiscalDialog] = useState(false);
   const [openParkedDialog, setOpenParkedDialog] = useState(false);
+  const [parkedSearch, setParkedSearch] = useState('');
   
   // Estado de contingencia Offline
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -211,7 +212,6 @@ export default function POSPage() {
   const { data: parkedSales = [], isLoading: loadingParked } = useQuery({
     queryKey: ['parked-sales'],
     queryFn: async () => (await api.get('/sales/on-hold')).data,
-    enabled: openParkedDialog
   });
 
   const { } = useQuery({
@@ -282,6 +282,7 @@ export default function POSPage() {
       if (variables.status === 'ON_HOLD') {
         alert(t('Venta puesta en espera'));
         setCart([]);
+        queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
       } else {
         const tenantObj = useAppStore.getState().tenant;
         const printableSale: PrintableSaleData = {
@@ -341,11 +342,12 @@ export default function POSPage() {
   });
 
   const completeParkedMutation = useMutation({
-    mutationFn: (saleId: number) => api.put(`/sales/${saleId}/complete`),
+    mutationFn: (saleId: number) => api.put(`/sales/${saleId}/complete?warehouse_id=${warehouseId || 1}`),
     onSuccess: () => {
       alert('Venta completada con éxito');
       setCart([]);
       queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
       setOpenParkedDialog(false);
     }
   });
@@ -524,11 +526,47 @@ export default function POSPage() {
   };
 
   const loadParkedSale = (sale: any) => {
-    // In a real app we might just set the sale ID and call complete endpoint later
-    // but here we just copy the items to the cart and will complete the sale using the put endpoint
-    // To keep it simple, we will just call the complete endpoint directly and clear the cart
-    if (confirm("¿Cobrar esta venta en espera por " + sale.total + "?")) {
+    if (confirm("¿Cobrar esta venta en espera por $" + Number(sale.total || 0).toFixed(2) + "?")) {
       completeParkedMutation.mutate(sale.id);
+    }
+  };
+
+  const retakeParkedSaleToCart = async (sale: any) => {
+    const mappedItems = (sale.details || []).map((d: any) => {
+      const prod = products.find((p: any) => p.id === d.product_id);
+      const unitPrice = Number(d.unit_price || prod?.price || 0);
+      return {
+        id: d.product_id,
+        name: prod?.name || `Producto #${d.product_id}`,
+        sku: prod?.sku || '',
+        price: unitPrice,
+        price_1: Number(prod?.price || unitPrice),
+        price_2: Number(prod?.price_2 || 0),
+        price_3: Number(prod?.price_3 || 0),
+        price_tier: 1 as PriceTier,
+        qty: Number(d.quantity || 1),
+        discount: Number(d.discount_percent || 0),
+        tax_exempt: Boolean(prod?.tax_exempt),
+      };
+    });
+    if (mappedItems.length > 0) {
+      setCart(mappedItems);
+      if (sale.warehouse_id) setWarehouseId(sale.warehouse_id);
+      if (sale.customer) {
+        setFiscalData({
+          tax_id: sale.customer.tax_id || '',
+          name: sale.customer.name || '',
+          phone: sale.customer.phone || '',
+          address: sale.customer.address || '',
+        });
+      }
+      try {
+        await api.put(`/sales/${sale.id}/cancel`);
+        queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
+      } catch (e) {
+        console.error(e);
+      }
+      setOpenParkedDialog(false);
     }
   };
 
@@ -732,15 +770,16 @@ export default function POSPage() {
                 ))}
               </TextField>
             </Box>
-            <Tooltip title="Ventas en Espera">
-              <IconButton 
-                color="secondary" 
-                onClick={() => setOpenParkedDialog(true)}
-                sx={{ border: '1px solid', borderColor: 'divider', borderRadius: '10px', p: '6px' }}
-              >
-                <PlayArrowIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
+            <Button
+              size="small"
+              variant={parkedSales.length > 0 ? 'contained' : 'outlined'}
+              color="warning"
+              startIcon={<PlayArrowIcon fontSize="small" />}
+              onClick={() => setOpenParkedDialog(true)}
+              sx={{ borderRadius: '8px', fontWeight: 800, textTransform: 'none', height: '34px', px: 1.5, whiteSpace: 'nowrap' }}
+            >
+              En Espera ({parkedSales.length})
+            </Button>
           </Box>
         </Grid>
       </Grid>
@@ -1344,19 +1383,42 @@ export default function POSPage() {
       {/* Parked Sales Dialog */}
       <Dialog open={openParkedDialog} onClose={() => setOpenParkedDialog(false)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 1 }}>
-          <PauseIcon color="warning" /> Ventas en Espera
+          <PauseIcon color="warning" /> Ventas en Espera ({parkedSales.length})
         </DialogTitle>
         <DialogContent dividers>
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Buscar por #venta, cliente, RIF o monto..."
+            value={parkedSearch}
+            onChange={(e) => setParkedSearch(e.target.value)}
+            slotProps={{ input: { startAdornment: <SearchIcon sx={{ color: 'text.secondary', mr: 1 }} /> } }}
+            sx={{ mb: 2 }}
+          />
           {loadingParked ? <CircularProgress /> : parkedSales.length === 0 ? <Typography>No hay ventas en espera.</Typography> : (
             <List>
-              {parkedSales.map((sale: any) => (
+              {parkedSales
+                .filter((sale: any) => {
+                  const q = parkedSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    String(sale.id).includes(q) ||
+                    (sale.customer?.name || '').toLowerCase().includes(q) ||
+                    (sale.customer?.tax_id || '').toLowerCase().includes(q) ||
+                    String(sale.total || '').includes(q)
+                  );
+                })
+                .map((sale: any) => (
                 <Box key={sale.id}>
                   <ListItem secondaryAction={
-                    <Button variant="contained" size="small" onClick={() => loadParkedSale(sale)}>Cobrar</Button>
+                    <Box sx={{ display: 'flex', gap: 1 }}>
+                      <Button variant="outlined" size="small" onClick={() => retakeParkedSaleToCart(sale)}>Retomar</Button>
+                      <Button variant="contained" size="small" onClick={() => loadParkedSale(sale)}>Cobrar</Button>
+                    </Box>
                   }>
                     <ListItemText 
-                      primary={`Venta #${sale.id} - ${new Date(sale.created_at).toLocaleTimeString()}`}
-                      secondary={`Subtotal: $${sale.subtotal} | Total: $${sale.total}`}
+                      primary={`Venta #${sale.id} • ${sale.customer?.name || 'Consumidor Final'} (${new Date(sale.created_at).toLocaleTimeString()})`}
+                      secondary={`Subtotal: $${Number(sale.subtotal || 0).toFixed(2)} | Total: $${Number(sale.total || 0).toFixed(2)}`}
                     />
                   </ListItem>
                   <Divider />

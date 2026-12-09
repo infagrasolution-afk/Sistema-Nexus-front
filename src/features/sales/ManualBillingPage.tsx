@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, Grid, TextField, Button, 
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   IconButton, Divider, Autocomplete, Dialog, DialogTitle, DialogContent, DialogActions,
-  MenuItem
+  MenuItem, List, ListItem, ListItemText, CircularProgress
 } from '@mui/material';
 import { 
   ReceiptLongRounded as InvoiceIcon, 
@@ -12,7 +12,9 @@ import {
   TaskAltRounded as SaveIcon,
   PictureAsPdfRounded as DownloadIcon,
   PrintRounded as PrintIcon,
-  PointOfSaleRounded as ThermalIcon
+  PointOfSaleRounded as ThermalIcon,
+  PauseRounded as PauseIcon,
+  PlayArrowRounded as PlayArrowIcon
 } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/axiosConfig';
@@ -38,6 +40,8 @@ export default function ManualBillingPage() {
   const [warehouseId, setWarehouseId] = useState<number | ''>('');
   const [openBudgetDialog, setOpenBudgetDialog] = useState(false);
   const [budgetId, setBudgetId] = useState('');
+  const [openParkedDialog, setOpenParkedDialog] = useState(false);
+  const [parkedSearch, setParkedSearch] = useState('');
 
   // New local states for discounts, currency, payment methods, 3 prices & SENIAT emission
   const [paymentMethod, setPaymentMethod] = useState('credit');
@@ -143,7 +147,16 @@ export default function ManualBillingPage() {
 
   const createSaleMutation = useMutation({
     mutationFn: (saleData: any) => api.post('/sales/', saleData),
-    onSuccess: (response) => {
+    onSuccess: (response, variables) => {
+      if (variables?.status === 'ON_HOLD') {
+        setItems([]);
+        setCustomerId(null);
+        setCustomInvoiceNumber('');
+        setCustomControlNumber('');
+        queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
+        alert('Factura puesta en espera correctamente.');
+        return;
+      }
       const selectedCust = customers.find((c: any) => c.id === customerId) || null;
       const printableSale: PrintableSaleData = {
         id: response.data.id,
@@ -318,6 +331,71 @@ export default function ManualBillingPage() {
     });
   };
 
+  const { data: parkedSales = [], isLoading: loadingParked } = useQuery({
+    queryKey: ['parked-sales'],
+    queryFn: async () => (await api.get('/sales/on-hold')).data,
+  });
+
+  const completeParkedMutation = useMutation({
+    mutationFn: (saleId: number) => api.put(`/sales/${saleId}/complete?warehouse_id=${warehouseId || 1}`),
+    onSuccess: () => {
+      alert('Factura completada con éxito');
+      queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      setOpenParkedDialog(false);
+    },
+  });
+
+  const handleParkSale = () => {
+    if (!warehouseId || items.length === 0) return;
+    createSaleMutation.mutate({
+      customer_id: customerId || 1,
+      warehouse_id: warehouseId,
+      payment_method: paymentMethod,
+      currency,
+      exchange_rate: exchangeRate,
+      cash_session_id: null,
+      status: 'ON_HOLD',
+      details: items.map((i) => ({
+        product_id: i.product_id,
+        quantity: i.quantity,
+        unit_price: i.unit_price * (1 - (i.discount || 0) / 100) * (1 - globalDiscount / 100),
+      })),
+    });
+  };
+
+  const handleRetakeParkedSale = async (sale: any) => {
+    const mapped = (sale.details || []).map((d: any) => {
+      const prod = products.find((p: any) => p.id === d.product_id);
+      const unitPrice = Number(d.unit_price || prod?.price || 0);
+      return {
+        product_id: d.product_id,
+        name: prod?.name || `Producto #${d.product_id}`,
+        sku: prod?.sku || '',
+        quantity: Number(d.quantity || 1),
+        unit_price: unitPrice,
+        price_1: Number(prod?.price || unitPrice),
+        price_2: Number(prod?.price_2 || 0),
+        price_3: Number(prod?.price_3 || 0),
+        price_tier: 1 as PriceTier,
+        discount: Number(d.discount_percent || 0),
+        tax_exempt: Boolean(prod?.tax_exempt),
+      };
+    });
+    if (mapped.length > 0) {
+      setItems(mapped);
+      if (sale.customer_id) setCustomerId(sale.customer_id);
+      if (sale.warehouse_id) setWarehouseId(sale.warehouse_id);
+      try {
+        await api.put(`/sales/${sale.id}/cancel`);
+        queryClient.invalidateQueries({ queryKey: ['parked-sales'] });
+      } catch (e) {
+        console.error(e);
+      }
+      setOpenParkedDialog(false);
+    }
+  };
+
   // Sum of items after per-product discounts
   const subtotalBeforeGlobalDiscount = items.reduce(
     (acc, item) => acc + (item.quantity * item.unit_price * (1 - (item.discount || 0) / 100)), 
@@ -383,14 +461,25 @@ export default function ManualBillingPage() {
               </Typography>
             </Box>
           </Box>
-          <Button 
-            variant="outlined" 
-            startIcon={<DownloadIcon />}
-            onClick={() => setOpenBudgetDialog(true)}
-            sx={{ borderRadius: '12px', px: 3, fontWeight: 700 }}
-          >
-            Cargar Presupuesto
-          </Button>
+          <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+            <Button
+              variant={parkedSales.length > 0 ? 'contained' : 'outlined'}
+              color="warning"
+              startIcon={<PlayArrowIcon />}
+              onClick={() => setOpenParkedDialog(true)}
+              sx={{ borderRadius: '12px', px: 2.5, fontWeight: 700, textTransform: 'none' }}
+            >
+              Facturas en Espera ({parkedSales.length})
+            </Button>
+            <Button 
+              variant="outlined" 
+              startIcon={<DownloadIcon />}
+              onClick={() => setOpenBudgetDialog(true)}
+              sx={{ borderRadius: '12px', px: 3, fontWeight: 700 }}
+            >
+              Cargar Presupuesto
+            </Button>
+          </Box>
         </Box>
 
         <Grid container spacing={3}>
@@ -787,6 +876,18 @@ export default function ManualBillingPage() {
                     : 'Emitir Factura Digital SENIAT'}
               </Button>
 
+              <Button
+                variant="outlined"
+                color="warning"
+                fullWidth
+                startIcon={<PauseIcon />}
+                onClick={handleParkSale}
+                disabled={items.length === 0 || !warehouseId || createSaleMutation.isPending}
+                sx={{ mt: 1.5, borderRadius: '12px', fontWeight: 700, textTransform: 'none' }}
+              >
+                Poner en Espera
+              </Button>
+
               {lastEmittedSale && (
                 <Box sx={{ mt: 2, p: 1.5, borderRadius: '12px', bgcolor: 'success.50', border: '1px solid', borderColor: 'success.200' }}>
                   <Typography variant="caption" sx={{ fontWeight: 800, color: 'success.dark', display: 'block', mb: 1 }}>
@@ -839,6 +940,74 @@ export default function ManualBillingPage() {
           </Grid>
         </Grid>
       </Paper>
+
+      {/* Facturas en Espera Dialog */}
+      <Dialog
+        open={openParkedDialog}
+        onClose={() => setOpenParkedDialog(false)}
+        maxWidth="sm"
+        fullWidth
+        slotProps={{ paper: { sx: { borderRadius: '20px' } } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: 1 }}>
+          <PauseIcon color="warning" /> Facturas en Espera ({parkedSales.length})
+        </DialogTitle>
+        <DialogContent dividers>
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Buscar por #factura, cliente, RIF o monto..."
+            value={parkedSearch}
+            onChange={(e) => setParkedSearch(e.target.value)}
+            slotProps={{ input: { startAdornment: <SearchIcon sx={{ color: 'text.secondary', mr: 1 }} /> } }}
+            sx={{ mb: 2 }}
+          />
+          {loadingParked ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress /></Box>
+          ) : parkedSales.length === 0 ? (
+            <Typography color="text.secondary">No hay facturas en espera.</Typography>
+          ) : (
+            <List>
+              {parkedSales
+                .filter((sale: any) => {
+                  const q = parkedSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    String(sale.id).includes(q) ||
+                    (sale.customer?.name || '').toLowerCase().includes(q) ||
+                    (sale.customer?.tax_id || '').toLowerCase().includes(q) ||
+                    String(sale.total || '').includes(q)
+                  );
+                })
+                .map((sale: any) => (
+                  <Box key={sale.id}>
+                    <ListItem
+                      secondaryAction={
+                        <Box sx={{ display: 'flex', gap: 1 }}>
+                          <Button variant="outlined" size="small" onClick={() => handleRetakeParkedSale(sale)}>
+                            Retomar
+                          </Button>
+                          <Button variant="contained" size="small" onClick={() => completeParkedMutation.mutate(sale.id)}>
+                            Cobrar
+                          </Button>
+                        </Box>
+                      }
+                    >
+                      <ListItemText
+                        primary={`Venta #${sale.id} • ${sale.customer?.name || 'Consumidor Final'} (${new Date(sale.created_at).toLocaleTimeString()})`}
+                        secondary={`Subtotal: $${Number(sale.subtotal || 0).toFixed(2)} | Total: $${Number(sale.total || 0).toFixed(2)}`}
+                      />
+                    </ListItem>
+                    <Divider />
+                  </Box>
+                ))}
+            </List>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Button onClick={() => setOpenParkedDialog(false)}>Cerrar</Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog 
         open={openBudgetDialog} 
