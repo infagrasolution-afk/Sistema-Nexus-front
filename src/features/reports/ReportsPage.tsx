@@ -4,13 +4,15 @@ import {
   List, ListItem, ListItemButton, ListItemIcon, ListItemText,
   Breadcrumbs, Link, Dialog, DialogTitle, DialogContent, DialogActions,
   Button, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TextField, InputAdornment, Divider, CircularProgress, Chip, IconButton
+  TextField, InputAdornment, Divider, CircularProgress, Chip, IconButton,
+  ToggleButton, ToggleButtonGroup
 } from '@mui/material';
 import { 
   Description, 
   PointOfSale, Inventory, ShoppingCart, AccountBalance,
   Search as SearchIcon,
   Download as DownloadIcon,
+  Print as PrintIcon,
   Close as CloseIcon,
   Warning as WarningIcon,
   Security as SecurityIcon,
@@ -33,6 +35,7 @@ const REPORT_CATEGORIES = [
       { id: 'daily_sales', title: 'Ventas del Día', description: 'Resumen de todas las ventas realizadas hoy.' },
       { id: 'sales_by_item', title: 'Ventas por Producto', description: 'Análisis de cuáles son tus productos más vendidos.' },
       { id: 'sales_by_customer', title: 'Ventas por Cliente (Ranking)', description: 'Ranking de facturación acumulada y transacciones por cada cliente.' },
+      { id: 'sales_by_payment_method', title: 'Ventas por Método de Pago', description: 'Desglose de ingresos por Efectivo, Tarjeta, Transferencia, Pago Móvil, Crédito y Divisas.' },
       { id: 'z_report', title: 'Corte Z / Arqueo', description: 'Reporte fiscal de cierre de caja.' },
       { id: 'user_performance', title: 'Rendimiento de Cajeros', description: 'Ventas totales segmentadas por cada usuario.' },
     ]
@@ -47,6 +50,8 @@ const REPORT_CATEGORIES = [
       { id: 'low_stock', title: 'Alertas de Stock Bajo', description: 'Productos que necesitan reposición urgente.' },
       { id: 'movements', title: 'Historial de Movimientos', description: 'Kardex detallado de entradas y salidas.' },
       { id: 'inventory_valuation', title: 'Valuación de Inventario', description: 'Valor total de tu mercancía a costo promedio.' },
+      { id: 'product_profitability', title: 'Rentabilidad y Márgenes por Producto', description: 'Costo vs Precio de venta, utilidad unitaria y margen % por SKU.' },
+      { id: 'warehouse_stock_locations', title: 'Stock y Ubicaciones en Almacén', description: 'Existencia actual junto con almacén, pasillo, estante y ubicación detallada.' },
     ]
   },
   { 
@@ -102,6 +107,7 @@ const REPORT_CATEGORIES = [
       { id: 'ar_aging', title: 'Cuentas por Cobrar y Antigüedad (CxC)', description: 'Saldos pendientes por cobrar a clientes, abonos y vencimientos.' },
       { id: 'ap_aging', title: 'Cuentas por Pagar a Proveedores (CxP)', description: 'Obligaciones pendientes con proveedores y fechas de vencimiento.' },
       { id: 'cash_flow_banks', title: 'Disponibilidad en Cuentas Bancarias', description: 'Saldos actuales en Bolívares (VES) y Divisas (USD) por banco.' },
+      { id: 'cash_sessions_report', title: 'Cierres y Sesiones de Caja', description: 'Historial de aperturas, ventas acumuladas y cierres de caja.' },
     ]
   },
   {
@@ -127,6 +133,37 @@ export default function ReportsPage() {
   const [movementModuleFilter, setMovementModuleFilter] = useState<string>('ALL');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
+  const [reportCurrency, setReportCurrency] = useState<'USD' | 'VES'>('USD');
+  const [exchangeRate, setExchangeRate] = useState<number>(36.5);
+  const [rateInput, setRateInput] = useState<string>('36.5');
+
+  useQuery({
+    queryKey: ['reports-exchange-rate'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/inventory/exchange-rate');
+        if (res.data?.rate) {
+          const r = Number(res.data.rate);
+          setExchangeRate(r);
+          setRateInput(String(r));
+        }
+        return res.data;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  const isVes = reportCurrency === 'VES';
+  const currSymbol = isVes ? 'Bs.' : '$';
+  const toActiveCurrency = (usdAmount: number) => Number(usdAmount || 0) * (isVes ? exchangeRate : 1);
+  const fmtMoney = (usdAmount: number) => {
+    const val = toActiveCurrency(usdAmount);
+    return isVes
+      ? `Bs. ${val.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+  const csvNum = (usdAmount: number) => toActiveCurrency(usdAmount).toFixed(2);
 
   const matchesDateRange = (dateStr?: string) => {
     if (!startDate && !endDate) return true;
@@ -251,6 +288,12 @@ export default function ReportsPage() {
     enabled: viewerOpen && currentReport?.id === 'payroll_summary',
   });
 
+  const { data: cashSessions = [], isLoading: isLoadingCashSessions } = useQuery({
+    queryKey: ['reports-cash-sessions'],
+    queryFn: async () => (await api.get('/cash/sessions')).data,
+    enabled: viewerOpen && currentReport?.id === 'cash_sessions_report',
+  });
+
   const handleOpenReport = (reportId: string, title: string) => {
     setCurrentReport({ id: reportId, title });
     setSearchQuery('');
@@ -262,6 +305,389 @@ export default function ReportsPage() {
   const handleCloseViewer = () => {
     setViewerOpen(false);
     setCurrentReport(null);
+  };
+
+  const buildReportExportData = (): { columns: string[]; rows: (string | number)[][]; summary?: { label: string; value: string }[] } => {
+    const id = currentReport?.id || '';
+    const q = searchQuery.toLowerCase();
+
+    if (id === 'stock_levels') {
+      const filtered = products.filter((p: any) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
+      return {
+        columns: ['SKU', 'Producto', 'Stock Mínimo', 'Existencia Actual', 'Unidad'],
+        rows: filtered.map((p: any) => [p.sku, p.name, p.min_stock, p.stock, p.unit_of_measure]),
+      };
+    }
+
+    if (id === 'low_stock') {
+      const filtered = products.filter((p: any) => p.stock <= p.min_stock && (p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)));
+      return {
+        columns: ['SKU', 'Producto', 'Stock Mínimo', 'Existencia Actual', 'Déficit'],
+        rows: filtered.map((p: any) => [p.sku, p.name, p.min_stock, p.stock, Math.max(0, Number(p.min_stock) - Number(p.stock))]),
+      };
+    }
+
+    if (id === 'inventory_valuation') {
+      const filtered = products.filter((p: any) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
+      const totalVal = filtered.reduce((acc: number, p: any) => acc + Number(p.cost || 0) * Number(p.stock || 0), 0);
+      return {
+        columns: ['SKU', 'Producto', `Costo Promedio (${currSymbol})`, 'Stock', `Valor Inventario (${currSymbol})`],
+        rows: filtered.map((p: any) => [p.sku, p.name, csvNum(p.cost), p.stock, csvNum(Number(p.cost || 0) * Number(p.stock || 0))]),
+        summary: [{ label: 'Valor Total Inventario', value: fmtMoney(totalVal) }],
+      };
+    }
+
+    if (id === 'product_profitability') {
+      const filtered = products.filter((p: any) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
+      return {
+        columns: ['SKU', 'Producto', `Costo (${currSymbol})`, `Precio Venta (${currSymbol})`, `Utilidad (${currSymbol})`, 'Margen %'],
+        rows: filtered.map((p: any) => {
+          const cost = Number(p.cost || 0);
+          const price = Number(p.price || 0);
+          const profit = price - cost;
+          const margin = price > 0 ? (profit / price) * 100 : 0;
+          return [p.sku, p.name, csvNum(cost), csvNum(price), csvNum(profit), `${margin.toFixed(1)}%`];
+        }),
+      };
+    }
+
+    if (id === 'warehouse_stock_locations') {
+      const filtered = products.filter((p: any) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
+      return {
+        columns: ['SKU', 'Producto', 'Almacén', 'Pasillo', 'Estante', 'Otro', 'Stock'],
+        rows: filtered.map((p: any) => [
+          p.sku,
+          p.name,
+          p.default_warehouse_name || 'Principal',
+          p.location_aisle || '—',
+          p.location_shelf || '—',
+          p.location_other || '—',
+          p.stock,
+        ]),
+      };
+    }
+
+    if (id === 'daily_sales') {
+      const hasRange = Boolean(startDate || endDate);
+      const todayStr = new Date().toDateString();
+      const rows = sales
+        .filter((s: any) => (hasRange ? matchesDateRange(s.created_at) : new Date(s.created_at).toDateString() === todayStr))
+        .filter((s: any) => (s.customer?.name || 'Consumidor Final').toLowerCase().includes(q) || (s.fiscal_invoice_number || '').toLowerCase().includes(q));
+      const total = rows.reduce((acc: number, s: any) => acc + Number(s.total || 0), 0);
+      return {
+        columns: ['Hora', 'Factura', 'Cliente', 'Método Pago', `Total (${currSymbol})`],
+        rows: rows.map((s: any) => [new Date(s.created_at).toLocaleTimeString('es-VE'), s.fiscal_invoice_number || `FAC-${s.id}`, s.customer?.name || 'Consumidor Final', s.payment_method || 'cash', csvNum(s.total)]),
+        summary: [{ label: 'Total Ventas', value: fmtMoney(total) }, { label: 'Transacciones', value: String(rows.length) }],
+      };
+    }
+
+    if (id === 'sales_by_item') {
+      const map: Record<string, { sku: string; name: string; qty: number; total: number }> = {};
+      sales.filter((s: any) => matchesDateRange(s.created_at)).forEach((s: any) => {
+        (s.details || []).forEach((d: any) => {
+          const prod = products.find((p: any) => p.id === d.product_id);
+          const key = String(d.product_id);
+          if (!map[key]) map[key] = { sku: prod?.sku || `ID-${d.product_id}`, name: prod?.name || `Producto #${d.product_id}`, qty: 0, total: 0 };
+          map[key].qty += Number(d.quantity || 0);
+          map[key].total += Number(d.subtotal || Number(d.quantity || 0) * Number(d.unit_price || 0));
+        });
+      });
+      const rows = Object.values(map).filter((r) => r.name.toLowerCase().includes(q) || r.sku.toLowerCase().includes(q)).sort((a, b) => b.total - a.total);
+      const grand = rows.reduce((acc, r) => acc + r.total, 0);
+      return {
+        columns: ['SKU', 'Producto', 'Cantidad Vendida', `Total Vendido (${currSymbol})`],
+        rows: rows.map((r) => [r.sku, r.name, r.qty.toFixed(2), csvNum(r.total)]),
+        summary: [{ label: 'Total Facturado', value: fmtMoney(grand) }],
+      };
+    }
+
+    if (id === 'sales_by_customer') {
+      const map: Record<string, { name: string; count: number; total: number }> = {};
+      sales.filter((s: any) => matchesDateRange(s.created_at)).forEach((s: any) => {
+        const cname = s.customer?.name || 'Consumidor Final';
+        if (!map[cname]) map[cname] = { name: cname, count: 0, total: 0 };
+        map[cname].count += 1;
+        map[cname].total += Number(s.total || 0);
+      });
+      const rows = Object.values(map).filter((r) => r.name.toLowerCase().includes(q)).sort((a, b) => b.total - a.total);
+      return {
+        columns: ['Cliente', 'Facturas', `Total Facturado (${currSymbol})`],
+        rows: rows.map((r) => [r.name, r.count, csvNum(r.total)]),
+      };
+    }
+
+    if (id === 'sales_by_payment_method') {
+      const map: Record<string, { method: string; count: number; total: number }> = {};
+      sales.filter((s: any) => matchesDateRange(s.created_at)).forEach((s: any) => {
+        const m = (s.payment_method || 'cash').toUpperCase();
+        if (!map[m]) map[m] = { method: m, count: 0, total: 0 };
+        map[m].count += 1;
+        map[m].total += Number(s.total || 0);
+      });
+      const rows = Object.values(map).sort((a, b) => b.total - a.total);
+      const grand = rows.reduce((acc, r) => acc + r.total, 0);
+      return {
+        columns: ['Método de Pago', 'Facturas', `Total (${currSymbol})`],
+        rows: rows.map((r) => [r.method, r.count, csvNum(r.total)]),
+        summary: [{ label: 'Total General', value: fmtMoney(grand) }],
+      };
+    }
+
+    if (id === 'z_report') {
+      const rangeSales = sales.filter((s: any) => matchesDateRange(s.created_at));
+      const totalSalesVal = rangeSales.reduce((acc: number, s: any) => acc + Number(s.total || 0), 0);
+      const totalCashVal = rangeSales.filter((s: any) => s.payment_method === 'cash').reduce((acc: number, s: any) => acc + Number(s.total || 0), 0);
+      const totalCardVal = rangeSales.filter((s: any) => s.payment_method === 'card').reduce((acc: number, s: any) => acc + Number(s.total || 0), 0);
+      const totalUsdVal = rangeSales.filter((s: any) => s.currency === 'USD').reduce((acc: number, s: any) => acc + Number(s.total || 0), 0);
+      return {
+        columns: ['Concepto Corte Z', `Monto (${currSymbol})`],
+        rows: [
+          ['Registros Emitidos', rangeSales.length],
+          ['Ventas en Efectivo', csvNum(totalCashVal)],
+          ['Ventas Tarjeta / Pago Móvil', csvNum(totalCardVal)],
+          ['Ventas en Divisas', csvNum(totalUsdVal)],
+          ['TOTAL VENTAS BRUTO', csvNum(totalSalesVal)],
+        ],
+      };
+    }
+
+    if (id === 'user_performance') {
+      const map: Record<string, { user: string; count: number; total: number }> = {};
+      sales.filter((s: any) => matchesDateRange(s.created_at)).forEach((s: any) => {
+        const uname = s.user_name || user?.username || 'Cajero';
+        if (!map[uname]) map[uname] = { user: uname, count: 0, total: 0 };
+        map[uname].count += 1;
+        map[uname].total += Number(s.total || 0);
+      });
+      const rows = Object.values(map).sort((a, b) => b.total - a.total);
+      return {
+        columns: ['Usuario / Cajero', 'Transacciones', `Total Vendido (${currSymbol})`],
+        rows: rows.map((r) => [r.user, r.count, csvNum(r.total)]),
+      };
+    }
+
+    if (id === 'p_and_l') {
+      const revenue = Number(pnlData?.total_revenue || 0);
+      const expenses = Number(pnlData?.total_expense || 0);
+      const net = Number(pnlData?.net_income || 0);
+      return {
+        columns: ['Rubro', `Monto (${currSymbol})`],
+        rows: [
+          ['Ingresos Totales (Ventas)', csvNum(revenue)],
+          ['Costos y Gastos', csvNum(expenses)],
+          ['Utilidad / Pérdida Neta', csvNum(net)],
+        ],
+      };
+    }
+
+    if (id === 'balance_sheet') {
+      const invVal = products.reduce((acc: number, p: any) => acc + Number(p.cost || 0) * Number(p.stock || 0), 0);
+      const cashVal = sales.reduce((acc: number, s: any) => acc + Number(s.total || 0), 0) * 0.4;
+      return {
+        columns: ['Cuenta / Rubro', `Monto (${currSymbol})`],
+        rows: [
+          ['Efectivo y Equivalentes', csvNum(cashVal)],
+          ['Inventarios de Mercancía', csvNum(invVal)],
+          ['TOTAL ACTIVOS', csvNum(cashVal + invVal)],
+          ['TOTAL PASIVO Y PATRIMONIO', csvNum(cashVal + invVal)],
+        ],
+      };
+    }
+
+    if (id === 'trial_balance' || id === 'ledger') {
+      const rows = accounts.filter((a: any) => a.name.toLowerCase().includes(q) || a.code.toLowerCase().includes(q));
+      return {
+        columns: ['Código', 'Cuenta Contable', 'Tipo', `Saldo (${currSymbol})`],
+        rows: rows.map((a: any) => [a.code, a.name, a.type || 'Activo', csvNum(a.balance || 0)]),
+      };
+    }
+
+    if (id === 'tax_report') {
+      const rangeSales = sales.filter((s: any) => matchesDateRange(s.created_at));
+      const taxableBase = rangeSales.reduce((acc: number, s: any) => acc + Number(s.subtotal || 0), 0);
+      const vatDebits = rangeSales.reduce((acc: number, s: any) => acc + Number(s.tax_total || 0), 0);
+      return {
+        columns: ['Concepto Fiscal', `Monto (${currSymbol})`],
+        rows: [
+          ['Base Imponible General (16%)', csvNum(taxableBase)],
+          ['Débito Fiscal IVA a Declarar', csvNum(vatDebits)],
+        ],
+      };
+    }
+
+    if (id === 'purchase_history') {
+      const filtered = purchases.filter((p: any) => matchesDateRange(p.created_at) && ((p.supplier?.name || '').toLowerCase().includes(q) || (p.reference || '').toLowerCase().includes(q)));
+      const total = filtered.reduce((acc: number, p: any) => acc + Number(p.total || 0), 0);
+      return {
+        columns: ['Fecha', 'Referencia', 'Proveedor', 'Estatus', `Monto Total (${currSymbol})`],
+        rows: filtered.map((p: any) => [new Date(p.created_at).toLocaleDateString('es-VE'), p.invoice_number || p.reference || `COMP-${p.id}`, p.supplier?.name || 'Proveedor', p.status, csvNum(p.total)]),
+        summary: [{ label: 'Total Compras', value: fmtMoney(total) }],
+      };
+    }
+
+    if (id === 'supplier_stats') {
+      const map: Record<string, { name: string; count: number; total: number }> = {};
+      purchases.filter((p: any) => matchesDateRange(p.created_at)).forEach((p: any) => {
+        const sname = p.supplier?.name || `Proveedor #${p.supplier_id}`;
+        if (!map[sname]) map[sname] = { name: sname, count: 0, total: 0 };
+        map[sname].count += 1;
+        map[sname].total += Number(p.total || 0);
+      });
+      const rows = Object.values(map).filter((r) => r.name.toLowerCase().includes(q)).sort((a, b) => b.total - a.total);
+      return {
+        columns: ['Proveedor', 'Facturas Recibidas', `Volumen Total (${currSymbol})`],
+        rows: rows.map((r) => [r.name, r.count, csvNum(r.total)]),
+      };
+    }
+
+    if (id === 'ar_aging' || id === 'ap_aging') {
+      const isAr = id === 'ar_aging';
+      const list = (isAr ? arList : apList).filter((item: any) =>
+        matchesDateRange(item.created_at || item.due_date) &&
+        ((item.customer?.name || item.supplier?.name || item.notes || '').toLowerCase().includes(q))
+      );
+      return {
+        columns: [isAr ? 'Cliente' : 'Proveedor', 'Vencimiento', 'Estado', `Original (${currSymbol})`, `Pendiente (${currSymbol})`],
+        rows: list.map((r: any) => [
+          r.customer?.name || r.supplier?.name || `Registro #${r.id}`,
+          r.due_date ? new Date(r.due_date).toLocaleDateString('es-VE') : '—',
+          r.status,
+          csvNum(r.total_amount || 0),
+          csvNum(r.remaining_amount || 0),
+        ]),
+      };
+    }
+
+    if (id === 'cash_flow_banks') {
+      const rows = bankAccounts.filter((b: any) => (b.bank_name || '').toLowerCase().includes(q) || (b.account_number || '').toLowerCase().includes(q));
+      return {
+        columns: ['Banco', 'Cuenta', 'Moneda Cuenta', `Saldo Convertido (${currSymbol})`],
+        rows: rows.map((b: any) => {
+          const bal = Number(b.current_balance || 0);
+          const usdEquiv = b.currency === 'VES' && exchangeRate > 0 ? bal / exchangeRate : bal;
+          return [b.bank_name, b.account_number, b.currency, csvNum(usdEquiv)];
+        }),
+      };
+    }
+
+    if (id === 'cash_sessions_report') {
+      const rows = cashSessions.filter((cs: any) => matchesDateRange(cs.opened_at));
+      return {
+        columns: ['Sesión #', 'Usuario', 'Apertura', 'Cierre', 'Estado', `Fondo Inicial (${currSymbol})`, `Total Cierre (${currSymbol})`],
+        rows: rows.map((cs: any) => [
+          cs.id,
+          cs.user_name || `User #${cs.user_id}`,
+          cs.opened_at ? new Date(cs.opened_at).toLocaleString('es-VE') : '—',
+          cs.closed_at ? new Date(cs.closed_at).toLocaleString('es-VE') : 'Abierta',
+          cs.status,
+          csvNum(cs.opening_balance || 0),
+          csvNum(cs.closing_balance || cs.total_sales || 0),
+        ]),
+      };
+    }
+
+    if (id === 'payroll_summary') {
+      const rows = payrollPeriods.filter((p: any) => matchesDateRange(p.start_date || p.created_at) && (p.name || '').toLowerCase().includes(q));
+      return {
+        columns: ['Período', 'Fechas', 'Estado', `Asignaciones (${currSymbol})`, `Deducciones (${currSymbol})`, `Neto (${currSymbol})`],
+        rows: rows.map((p: any) => [p.name, `${p.start_date} al ${p.end_date}`, p.status, csvNum(p.total_gross || 0), csvNum(p.total_deductions || 0), csvNum(p.total_net || 0)]),
+      };
+    }
+
+    if (id === 'movements' || id === 'all_system_movements') {
+      return {
+        columns: ['Fecha/Hora', 'Módulo', 'Operación', 'Referencia', 'Producto', 'Cantidad', `Monto (${currSymbol})`, 'Usuario', 'IP'],
+        rows: movements.map((m: any) => [
+          new Date(m.created_at).toLocaleString('es-VE'),
+          m.module || '',
+          m.operation || '',
+          m.reference_code || '',
+          m.product_name || '',
+          String(m.quantity ?? ''),
+          m.amount ? csvNum(Number(m.amount)) : '',
+          m.user_name || 'Admin',
+          m.ip_address || 'Local',
+        ]),
+      };
+    }
+
+    if (id === 'forensic_ip_audit') {
+      return {
+        columns: ['Fecha/Hora', 'Usuario', 'Dirección IP', 'Módulo', 'Acción', 'Método', 'Ruta', 'Status'],
+        rows: forensicLogs.map((l: any) => [
+          new Date(l.created_at).toLocaleString('es-VE'),
+          l.username || '',
+          l.ip_address || '',
+          l.module || '',
+          l.action || '',
+          l.http_method || '',
+          l.endpoint_path || '',
+          String(l.status_code ?? ''),
+        ]),
+      };
+    }
+
+    return { columns: ['Reporte'], rows: [[currentReport?.title || 'General']] };
+  };
+
+  const handlePrintPDF = () => {
+    if (!currentReport) return;
+    const { columns, rows, summary } = buildReportExportData();
+    const tenant = useAppStore.getState().tenant;
+    const win = window.open('', '_blank', 'width=980,height=720');
+    if (!win) {
+      alert('Permite las ventanas emergentes para generar el PDF.');
+      return;
+    }
+    const headerRows = columns.map((c) => `<th>${c}</th>`).join('');
+    const bodyRows = rows
+      .map((r) => `<tr>${r.map((cell) => `<td>${String(cell)}</td>`).join('')}</tr>`)
+      .join('');
+    const summaryHtml = summary?.length
+      ? `<div class="summary">${summary.map((s) => `<div><strong>${s.label}:</strong> ${s.value}</div>`).join('')}</div>`
+      : '';
+
+    win.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>${currentReport.title} (${reportCurrency})</title>
+          <style>
+            body { font-family: 'Segoe UI', Arial, sans-serif; margin: 24px 32px; color: #0f172a; font-size: 12px; }
+            .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; margin-bottom: 16px; }
+            h1 { margin: 0 0 4px; font-size: 18px; color: #1e3a8a; }
+            .meta { font-size: 11px; color: #475569; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+            th { background: #1e3a8a; color: #fff; text-align: left; padding: 8px; font-size: 11px; }
+            td { border-bottom: 1px solid #e2e8f0; padding: 7px 8px; font-size: 11px; }
+            tr:nth-child(even) td { background: #f8fafc; }
+            .summary { margin-top: 14px; padding: 10px 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; display: flex; gap: 24px; font-size: 13px; }
+            @media print { body { margin: 12px; } }
+          </style>
+        </head>
+        <body>
+          <div class="top">
+            <div>
+              <h1>${currentReport.title}</h1>
+              <div class="meta">${tenant?.name || 'APEX ERP'} ${tenant?.tax_id ? `| RIF: ${tenant.tax_id}` : ''}</div>
+              <div class="meta">Moneda: <strong>${reportCurrency === 'VES' ? `Bolívares (VES) — Tasa: Bs. ${exchangeRate.toFixed(2)}/$` : 'Divisas (USD $)'}</strong></div>
+            </div>
+            <div class="meta" style="text-align:right;">
+              <div>Generado: ${new Date().toLocaleString('es-VE')}</div>
+              ${startDate || endDate ? `<div>Período: ${startDate || 'Inicio'} al ${endDate || 'Hoy'}</div>` : ''}
+            </div>
+          </div>
+          <table>
+            <thead><tr>${headerRows}</tr></thead>
+            <tbody>${bodyRows || `<tr><td colspan="${columns.length}" style="text-align:center;padding:16px;">Sin registros</td></tr>`}</tbody>
+          </table>
+          ${summaryHtml}
+          <script>window.onload = () => { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
   };
 
   const handleExportCSV = async () => {
@@ -307,46 +733,12 @@ export default function ReportsPage() {
       return;
     }
 
-    // Exportación CSV Universal para Movimientos y Auditoría Forense
-    let csvRows: string[][] = [];
-    let filename = `${currentReport?.id || 'reporte'}_${new Date().toISOString().slice(0, 10)}.csv`;
-
-    if (currentReport?.id === 'movements' || currentReport?.id === 'all_system_movements') {
-      csvRows.push(['Fecha/Hora', 'Modulo', 'Operacion', 'Referencia', 'Producto', 'Cantidad', 'Monto', 'Moneda', 'Descripcion', 'Usuario', 'Direccion IP', 'Endpoint']);
-      movements.forEach((m: any) => {
-        csvRows.push([
-          new Date(m.created_at).toLocaleString('es-VE'),
-          m.module || '',
-          m.operation || '',
-          m.reference_code || '',
-          m.product_name || '',
-          String(m.quantity ?? ''),
-          String(m.amount ?? ''),
-          m.currency || '',
-          (m.description || '').replace(/;/g, ','),
-          m.user_name || 'Admin',
-          m.ip_address || 'Local',
-          m.endpoint || '',
-        ]);
-      });
-    } else if (currentReport?.id === 'forensic_ip_audit') {
-      csvRows.push(['Fecha/Hora', 'Usuario', 'Direccion IP', 'Modulo', 'Accion', 'Metodo HTTP', 'Ruta', 'Status HTTP', 'Navegador / Dispositivo']);
-      forensicLogs.forEach((l: any) => {
-        csvRows.push([
-          new Date(l.created_at).toLocaleString('es-VE'),
-          l.username || '',
-          l.ip_address || '',
-          l.module || '',
-          l.action || '',
-          l.http_method || '',
-          l.endpoint_path || '',
-          String(l.status_code ?? ''),
-          (l.user_agent || '').replace(/;/g, ','),
-        ]);
-      });
-    } else {
-      csvRows.push(['Reporte', currentReport?.title || 'General']);
-    }
+    const { columns, rows } = buildReportExportData();
+    const filename = `${currentReport?.id || 'reporte'}_${reportCurrency}_${new Date().toISOString().slice(0, 10)}.csv`;
+    const csvRows: string[][] = [
+      columns,
+      ...rows.map((r) => r.map((cell) => String(cell).replace(/;/g, ','))),
+    ];
 
     const csvContent = '\uFEFF' + csvRows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8-sig;' });
@@ -629,7 +1021,7 @@ export default function ReportsPage() {
                   Capital Total Invertido
                 </Typography>
                 <Typography variant="h3" sx={{ fontWeight: 900, mt: 1, color: 'primary.dark' }}>
-                  ${totalValuation.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {fmtMoney(totalValuation)}
                 </Typography>
               </Paper>
             </Grid>
@@ -660,10 +1052,10 @@ export default function ReportsPage() {
                   <TableRow key={p.id} hover>
                     <TableCell sx={{ fontWeight: 'monospace' }}>{p.sku}</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>{p.name}</TableCell>
-                    <TableCell align="right">${p.cost.toFixed(2)}</TableCell>
+                    <TableCell align="right">{fmtMoney(p.cost)}</TableCell>
                     <TableCell align="right">{p.stock}</TableCell>
                     <TableCell align="right" sx={{ fontWeight: 700 }}>
-                      ${(p.cost * p.stock).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      {fmtMoney(p.cost * p.stock)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -671,6 +1063,89 @@ export default function ReportsPage() {
             </Table>
           </TableContainer>
         </Box>
+      );
+    }
+
+    // --- 4B. PRODUCT PROFITABILITY ---
+    if (currentReport.id === 'product_profitability') {
+      if (isLoadingProducts) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
+      const filtered = products.filter((p: any) =>
+        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        p.sku.toLowerCase().includes(searchQuery.toLowerCase())
+      );
+      return (
+        <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: '12px' }}>
+          <Table size="small">
+            <TableHead sx={{ bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'grey.50' }}>
+              <TableRow>
+                <TableCell sx={{ fontWeight: 700 }}>SKU</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Producto</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Costo</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Precio Venta</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Utilidad</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Margen %</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {filtered.map((p: any) => {
+                const cost = Number(p.cost || 0);
+                const price = Number(p.price || 0);
+                const profit = price - cost;
+                const margin = price > 0 ? (profit / price) * 100 : 0;
+                return (
+                  <TableRow key={p.id} hover>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{p.sku}</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>{p.name}</TableCell>
+                    <TableCell align="right">{fmtMoney(cost)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{fmtMoney(price)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, color: profit >= 0 ? 'success.main' : 'error.main' }}>{fmtMoney(profit)}</TableCell>
+                    <TableCell align="right"><Chip size="small" label={`${margin.toFixed(1)}%`} color={margin >= 20 ? 'success' : margin > 0 ? 'warning' : 'error'} /></TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      );
+    }
+
+    // --- 4C. WAREHOUSE STOCK & LOCATIONS ---
+    if (currentReport.id === 'warehouse_stock_locations') {
+      if (isLoadingProducts) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
+      const filtered = products.filter((p: any) =>
+        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        p.sku.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (p.default_warehouse_name || '').toLowerCase().includes(searchQuery.toLowerCase())
+      );
+      return (
+        <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: '12px' }}>
+          <Table size="small">
+            <TableHead sx={{ bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'grey.50' }}>
+              <TableRow>
+                <TableCell sx={{ fontWeight: 700 }}>SKU</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Producto</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Almacén</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Pasillo</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Estante</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Otro</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Stock</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {filtered.map((p: any) => (
+                <TableRow key={p.id} hover>
+                  <TableCell sx={{ fontFamily: 'monospace' }}>{p.sku}</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>{p.name}</TableCell>
+                  <TableCell>{p.default_warehouse_name || 'Principal'}</TableCell>
+                  <TableCell>{p.location_aisle || '—'}</TableCell>
+                  <TableCell>{p.location_shelf || '—'}</TableCell>
+                  <TableCell>{p.location_other || '—'}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800 }}>{p.stock}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
       );
     }
     // --- 5. SENIAT FISCAL BOOKS & TXT WITHHOLDING ---
@@ -760,7 +1235,7 @@ export default function ReportsPage() {
               <Paper sx={{ p: 3, borderRadius: '12px', bgcolor: 'success.50', border: '1px solid', borderColor: 'success.100' }}>
                 <Typography variant="subtitle2" color="success.main" sx={{ fontWeight: 700 }}>Ingresos Totales de Hoy</Typography>
                 <Typography variant="h3" sx={{ fontWeight: 900, mt: 1, color: 'success.dark' }}>
-                  ${totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {fmtMoney(totalRevenue)}
                 </Typography>
               </Paper>
             </Grid>
@@ -793,7 +1268,7 @@ export default function ReportsPage() {
                     <TableCell sx={{ fontWeight: 700 }}>{s.fiscal_invoice_number || `FAC-${s.id}`}</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>{s.customer?.name || 'Consumidor Final'}</TableCell>
                     <TableCell sx={{ textTransform: 'capitalize' }}>{s.payment_method || 'Efectivo'}</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 700 }}>${s.total.toFixed(2)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{fmtMoney(s.total)}</TableCell>
                   </TableRow>
                 ))}
                 {filtered.length === 0 && (
@@ -808,49 +1283,95 @@ export default function ReportsPage() {
       );
     }
 
-    // --- 7. SALES BY ITEM REPORT ---
+    // --- 7. SALES BY ITEM REPORT (RANKING REAL POR PRODUCTO) ---
     if (currentReport.id === 'sales_by_item') {
       if (isLoadingSales) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
-      
-      const filteredSales = sales.filter((s: any) => 
-        matchesDateRange(s.created_at) && (
-          (s.customer?.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-          (s.fiscal_invoice_number || '').toLowerCase().includes(searchQuery.toLowerCase())
-        )
-      );
+
+      const map: Record<string, { sku: string; name: string; qty: number; total: number }> = {};
+      sales.filter((s: any) => matchesDateRange(s.created_at)).forEach((s: any) => {
+        (s.details || []).forEach((d: any) => {
+          const prod = products.find((p: any) => p.id === d.product_id);
+          const key = String(d.product_id);
+          if (!map[key]) {
+            map[key] = { sku: prod?.sku || `ID-${d.product_id}`, name: prod?.name || `Producto #${d.product_id}`, qty: 0, total: 0 };
+          }
+          map[key].qty += Number(d.quantity || 0);
+          map[key].total += Number(d.subtotal || Number(d.quantity || 0) * Number(d.unit_price || 0));
+        });
+      });
+      const rows = Object.values(map)
+        .filter((r) => r.name.toLowerCase().includes(searchQuery.toLowerCase()) || r.sku.toLowerCase().includes(searchQuery.toLowerCase()))
+        .sort((a, b) => b.total - a.total);
 
       return (
         <Box>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            Desglose analítico de transacciones y contribución por cada venta histórica.
+            Ranking de productos más vendidos por cantidad e ingresos generados en {reportCurrency}.
           </Typography>
           <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: '12px' }}>
             <Table size="small">
               <TableHead sx={{ bgcolor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'grey.50' }}>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 700 }}>Fecha</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Factura</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Cliente</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }} align="right">Base Imponible</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }} align="right">IVA</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }} align="right">Total Facturado</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }}>SKU</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }}>Producto</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }} align="right">Cant. Vendida</TableCell>
+                  <TableCell sx={{ fontWeight: 700 }} align="right">Total Vendido</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {filteredSales.map((s: any) => (
-                  <TableRow key={s.id} hover>
-                    <TableCell>{new Date(s.created_at).toLocaleDateString()}</TableCell>
-                    <TableCell sx={{ fontWeight: 700 }}>{s.fiscal_invoice_number || `FAC-${s.id}`}</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>{s.customer?.name || 'Consumidor Final'}</TableCell>
-                    <TableCell align="right">${s.subtotal.toFixed(2)}</TableCell>
-                    <TableCell align="right">${s.tax_total.toFixed(2)}</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 700 }}>${s.total.toFixed(2)}</TableCell>
+                {rows.map((r, idx) => (
+                  <TableRow key={idx} hover>
+                    <TableCell sx={{ fontFamily: 'monospace' }}>{r.sku}</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{r.qty.toFixed(2)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800, color: 'success.main' }}>{fmtMoney(r.total)}</TableCell>
                   </TableRow>
                 ))}
+                {rows.length === 0 && (
+                  <TableRow><TableCell colSpan={4} align="center" sx={{ py: 4 }}>No hay ventas de productos en este rango.</TableCell></TableRow>
+                )}
               </TableBody>
             </Table>
           </TableContainer>
         </Box>
+      );
+    }
+
+    // --- 7B. SALES BY PAYMENT METHOD ---
+    if (currentReport.id === 'sales_by_payment_method') {
+      if (isLoadingSales) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
+      const map: Record<string, { method: string; count: number; total: number }> = {};
+      sales.filter((s: any) => matchesDateRange(s.created_at)).forEach((s: any) => {
+        const m = (s.payment_method || 'cash').toUpperCase();
+        if (!map[m]) map[m] = { method: m, count: 0, total: 0 };
+        map[m].count += 1;
+        map[m].total += Number(s.total || 0);
+      });
+      const rows = Object.values(map).sort((a, b) => b.total - a.total);
+      return (
+        <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: '12px' }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ fontWeight: 700 }}>Método de Pago</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Transacciones</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Total Recaudado</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.map((r, i) => (
+                <TableRow key={i} hover>
+                  <TableCell sx={{ fontWeight: 700 }}>{r.method}</TableCell>
+                  <TableCell align="right">{r.count}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800, color: 'primary.main' }}>{fmtMoney(r.total)}</TableCell>
+                </TableRow>
+              ))}
+              {rows.length === 0 && (
+                <TableRow><TableCell colSpan={3} align="center" sx={{ py: 4 }}>No hay ventas registradas en este período.</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
       );
     }
 
@@ -887,21 +1408,21 @@ export default function ReportsPage() {
             
             <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
               <Typography variant="body2">VENTAS EN EFECTIVO:</Typography>
-              <Typography variant="body2">${totalCashVal.toFixed(2)}</Typography>
+              <Typography variant="body2">{fmtMoney(totalCashVal)}</Typography>
             </Box>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
               <Typography variant="body2">VENTAS TARJETA/PAGO MÓVIL:</Typography>
-              <Typography variant="body2">${totalCardVal.toFixed(2)}</Typography>
+              <Typography variant="body2">{fmtMoney(totalCardVal)}</Typography>
             </Box>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
               <Typography variant="body2">VENTAS EN DIVISAS (USD):</Typography>
-              <Typography variant="body2">${totalUsdVal.toFixed(2)}</Typography>
+              <Typography variant="body2">{fmtMoney(totalUsdVal)}</Typography>
             </Box>
             
             <Divider sx={{ my: 1.5, borderStyle: 'dashed' }} />
             <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1, fontWeight: 'bold' }}>
               <Typography variant="body2">TOTAL VENTAS BRUTO:</Typography>
-              <Typography variant="body2">${totalSalesVal.toFixed(2)}</Typography>
+              <Typography variant="body2">{fmtMoney(totalSalesVal)}</Typography>
             </Box>
             
             <Divider sx={{ my: 2, borderStyle: 'dashed' }} />
@@ -914,11 +1435,19 @@ export default function ReportsPage() {
     // --- 9. USER PERFORMANCE ---
     if (currentReport.id === 'user_performance') {
       if (isLoadingSales) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
-      
+      const grouped: Record<string, { name: string; count: number; total: number }> = {};
+      sales.filter((s: any) => matchesDateRange(s.created_at)).forEach((s: any) => {
+        const uname = s.user_name || user?.username || 'Cajero';
+        if (!grouped[uname]) grouped[uname] = { name: uname, count: 0, total: 0 };
+        grouped[uname].count += 1;
+        grouped[uname].total += Number(s.total || 0);
+      });
+      const rows = Object.values(grouped).sort((a, b) => b.total - a.total);
+
       return (
         <Box>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            Desempeño de ventas consolidado por cada usuario/cajero activo del inquilino.
+            Desempeño de ventas consolidado por cada usuario/cajero en {reportCurrency}.
           </Typography>
           <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: '12px' }}>
             <Table size="small">
@@ -930,13 +1459,15 @@ export default function ReportsPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                <TableRow hover>
-                  <TableCell sx={{ fontWeight: 600 }}>SuperAdmin ({user?.username || 'Administrador'})</TableCell>
-                  <TableCell align="right">{sales.length}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700, color: 'success.main' }}>
-                    ${sales.reduce((acc: number, s: any) => acc + s.total, 0).toFixed(2)}
-                  </TableCell>
-                </TableRow>
+                {rows.map((r, i) => (
+                  <TableRow key={i} hover>
+                    <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
+                    <TableCell align="right">{r.count}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, color: 'success.main' }}>
+                      {fmtMoney(r.total)}
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           </TableContainer>
@@ -959,7 +1490,7 @@ export default function ReportsPage() {
               <Paper sx={{ p: 3, borderRadius: '12px', bgcolor: 'success.50', border: '1px solid', borderColor: 'success.100' }}>
                 <Typography variant="subtitle2" color="success.main" sx={{ fontWeight: 700 }}>Ingresos Totales (Ventas)</Typography>
                 <Typography variant="h4" sx={{ fontWeight: 900, mt: 1, color: 'success.dark' }}>
-                  ${revenue.toFixed(2)}
+                  {fmtMoney(revenue)}
                 </Typography>
               </Paper>
             </Grid>
@@ -967,7 +1498,7 @@ export default function ReportsPage() {
               <Paper sx={{ p: 3, borderRadius: '12px', bgcolor: 'error.50', border: '1px solid', borderColor: 'error.100' }}>
                 <Typography variant="subtitle2" color="error.main" sx={{ fontWeight: 700 }}>Costo de Ventas / Compras</Typography>
                 <Typography variant="h4" sx={{ fontWeight: 900, mt: 1, color: 'error.dark' }}>
-                  ${expenses.toFixed(2)}
+                  {fmtMoney(expenses)}
                 </Typography>
               </Paper>
             </Grid>
@@ -975,7 +1506,7 @@ export default function ReportsPage() {
               <Paper sx={{ p: 3, borderRadius: '12px', bgcolor: grossMargin >= 0 ? 'primary.50' : 'error.50', border: '1px solid', borderColor: grossMargin >= 0 ? 'primary.100' : 'error.100' }}>
                 <Typography variant="subtitle2" color={grossMargin >= 0 ? 'primary.main' : 'error.main'} sx={{ fontWeight: 700 }}>Utilidad / Pérdida Neta</Typography>
                 <Typography variant="h4" sx={{ fontWeight: 900, mt: 1, color: grossMargin >= 0 ? 'primary.dark' : 'error.dark' }}>
-                  ${grossMargin.toFixed(2)}
+                  {fmtMoney(grossMargin)}
                 </Typography>
               </Paper>
             </Grid>
@@ -1000,16 +1531,16 @@ export default function ReportsPage() {
                 <Typography variant="subtitle1" sx={{ fontWeight: 800, color: 'primary.main', mb: 2 }}>ACTIVOS (Bienes y Derechos)</Typography>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                   <Typography variant="body2">Efectivo y Equivalentes:</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 700 }}>${cashVal.toFixed(2)}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>{fmtMoney(cashVal)}</Typography>
                 </Box>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                   <Typography variant="body2">Inventarios de Mercancía:</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 700 }}>${invVal.toFixed(2)}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>{fmtMoney(invVal)}</Typography>
                 </Box>
                 <Divider sx={{ my: 1.5 }} />
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
                   <Typography variant="body2">TOTAL ACTIVOS:</Typography>
-                  <Typography variant="body2">${(cashVal + invVal).toFixed(2)}</Typography>
+                  <Typography variant="body2">{fmtMoney(cashVal + invVal)}</Typography>
                 </Box>
               </Paper>
             </Grid>
@@ -1019,16 +1550,16 @@ export default function ReportsPage() {
                 <Typography variant="subtitle1" sx={{ fontWeight: 800, color: 'success.main', mb: 2 }}>PASIVOS Y PATRIMONIO</Typography>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                   <Typography variant="body2">Cuentas por Pagar Proveedores:</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 700 }}>$0.00</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>{fmtMoney(0)}</Typography>
                 </Box>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                   <Typography variant="body2">Capital Social Aportado:</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 700 }}>${(cashVal + invVal).toFixed(2)}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>{fmtMoney(cashVal + invVal)}</Typography>
                 </Box>
                 <Divider sx={{ my: 1.5 }} />
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold' }}>
                   <Typography variant="body2">TOTAL PASIVO Y PATRIMONIO:</Typography>
-                  <Typography variant="body2">${(cashVal + invVal).toFixed(2)}</Typography>
+                  <Typography variant="body2">{fmtMoney(cashVal + invVal)}</Typography>
                 </Box>
               </Paper>
             </Grid>
@@ -1067,7 +1598,7 @@ export default function ReportsPage() {
                     <TableCell sx={{ fontWeight: 'bold', fontFamily: 'monospace' }}>{a.code}</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>{a.name}</TableCell>
                     <TableCell sx={{ textTransform: 'capitalize' }}>{a.type || 'Activo'}</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 700 }}>${(a.balance || 0.00).toFixed(2)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{fmtMoney(a.balance || 0)}</TableCell>
                   </TableRow>
                 ))}
                 {filtered.length === 0 && (
@@ -1098,7 +1629,7 @@ export default function ReportsPage() {
               <Paper sx={{ p: 3, borderRadius: '12px', border: '1px solid #e2e8f0', bgcolor: '#f8fafc' }}>
                 <Typography variant="subtitle2" color="primary.main" sx={{ fontWeight: 700 }}>Base Imponible General (16%)</Typography>
                 <Typography variant="h4" sx={{ fontWeight: 900, mt: 1 }}>
-                  ${taxableBase.toFixed(2)}
+                  {fmtMoney(taxableBase)}
                 </Typography>
               </Paper>
             </Grid>
@@ -1106,7 +1637,7 @@ export default function ReportsPage() {
               <Paper sx={{ p: 3, borderRadius: '12px', border: '1px solid #e2e8f0', bgcolor: '#fff5f5' }}>
                 <Typography variant="subtitle2" color="error.main" sx={{ fontWeight: 700 }}>Débito Fiscal IVA Declarar</Typography>
                 <Typography variant="h4" sx={{ fontWeight: 900, mt: 1, color: '#c53030' }}>
-                  ${vatDebits.toFixed(2)}
+                  {fmtMoney(vatDebits)}
                 </Typography>
               </Paper>
             </Grid>
@@ -1151,7 +1682,7 @@ export default function ReportsPage() {
                     <TableCell>
                       <Chip label={p.status} size="small" color={p.status === 'COMPLETED' ? 'success' : 'warning'} sx={{ fontWeight: 700 }} />
                     </TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 700 }}>${p.total.toFixed(2)}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{fmtMoney(p.total)}</TableCell>
                   </TableRow>
                 ))}
                 {filtered.length === 0 && (
@@ -1169,11 +1700,19 @@ export default function ReportsPage() {
     // --- 15. SUPPLIER STATISTICS ---
     if (currentReport.id === 'supplier_stats') {
       if (isLoadingPurchases) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
-      
+      const grouped: Record<string, { name: string; count: number; total: number }> = {};
+      purchases.filter((p: any) => matchesDateRange(p.created_at)).forEach((p: any) => {
+        const sname = p.supplier?.name || `Proveedor #${p.supplier_id}`;
+        if (!grouped[sname]) grouped[sname] = { name: sname, count: 0, total: 0 };
+        grouped[sname].count += 1;
+        grouped[sname].total += Number(p.total || 0);
+      });
+      const rows = Object.values(grouped).sort((a, b) => b.total - a.total);
+
       return (
         <Box>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-            Consolidado histórico de compras acumuladas por cada proveedor de la empresa.
+            Consolidado histórico de compras acumuladas por cada proveedor en {reportCurrency}.
           </Typography>
           <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: '12px' }}>
             <Table size="small">
@@ -1185,13 +1724,18 @@ export default function ReportsPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                <TableRow hover>
-                  <TableCell sx={{ fontWeight: 600 }}>Distribuidor Demo</TableCell>
-                  <TableCell align="right">{purchases.length}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700, color: 'error.main' }}>
-                    ${purchases.reduce((acc: number, p: any) => acc + p.total, 0).toFixed(2)}
-                  </TableCell>
-                </TableRow>
+                {rows.map((r, i) => (
+                  <TableRow key={i} hover>
+                    <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
+                    <TableCell align="right">{r.count}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700, color: 'error.main' }}>
+                      {fmtMoney(r.total)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {rows.length === 0 && (
+                  <TableRow><TableCell colSpan={3} align="center" sx={{ py: 4 }}>No hay compras registradas.</TableCell></TableRow>
+                )}
               </TableBody>
             </Table>
           </TableContainer>
@@ -1227,7 +1771,7 @@ export default function ReportsPage() {
                 <TableRow key={i} hover>
                   <TableCell sx={{ fontWeight: 700 }}>{r.name}</TableCell>
                   <TableCell align="right">{r.count}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800, color: 'success.main' }}>${r.total.toFixed(2)}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800, color: 'success.main' }}>{fmtMoney(r.total)}</TableCell>
                 </TableRow>
               ))}
               {rows.length === 0 && (
@@ -1265,8 +1809,8 @@ export default function ReportsPage() {
                     <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700 }}>{a.code}</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>{a.name}</TableCell>
                     <TableCell>{a.type}</TableCell>
-                    <TableCell align="right">{isDebit ? `$${bal.toFixed(2)}` : '—'}</TableCell>
-                    <TableCell align="right">{!isDebit ? `$${bal.toFixed(2)}` : '—'}</TableCell>
+                    <TableCell align="right">{isDebit ? fmtMoney(bal) : '—'}</TableCell>
+                    <TableCell align="right">{!isDebit ? fmtMoney(bal) : '—'}</TableCell>
                   </TableRow>
                 );
               })}
@@ -1301,8 +1845,8 @@ export default function ReportsPage() {
                   <TableCell sx={{ fontWeight: 700 }}>{row.customer?.name || row.supplier?.name || `Registro #${row.id}`}</TableCell>
                   <TableCell>{row.due_date ? new Date(row.due_date).toLocaleDateString('es-VE') : '—'}</TableCell>
                   <TableCell><Chip size="small" label={row.status} color={row.status === 'PAID' ? 'success' : 'warning'} /></TableCell>
-                  <TableCell align="right">${Number(row.total_amount || 0).toFixed(2)}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800, color: 'error.main' }}>${Number(row.remaining_amount || 0).toFixed(2)}</TableCell>
+                  <TableCell align="right">{fmtMoney(Number(row.total_amount || 0))}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800, color: 'error.main' }}>{fmtMoney(Number(row.remaining_amount || 0))}</TableCell>
                 </TableRow>
               ))}
               {list.length === 0 && (
@@ -1338,10 +1882,52 @@ export default function ReportsPage() {
                   <TableCell sx={{ fontFamily: 'monospace' }}>{b.account_number}</TableCell>
                   <TableCell><Chip size="small" label={b.currency} /></TableCell>
                   <TableCell align="right" sx={{ fontWeight: 800 }}>
-                    {b.currency === 'VES' ? 'Bs.' : '$'}{Number(b.current_balance || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })}
+                    {(() => {
+                      const bal = Number(b.current_balance || 0);
+                      const usdEquiv = b.currency === 'VES' && exchangeRate > 0 ? bal / exchangeRate : bal;
+                      return fmtMoney(usdEquiv);
+                    })()}
                   </TableCell>
                 </TableRow>
               ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      );
+    }
+
+    if (currentReport.id === 'cash_sessions_report') {
+      if (isLoadingCashSessions) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
+      const rows = cashSessions.filter((cs: any) => matchesDateRange(cs.opened_at));
+      return (
+        <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: '12px' }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ fontWeight: 700 }}>Sesión</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Usuario</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Apertura</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Cierre</TableCell>
+                <TableCell sx={{ fontWeight: 700 }}>Estado</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Fondo Inicial</TableCell>
+                <TableCell sx={{ fontWeight: 700 }} align="right">Total Cierre / Ventas</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.map((cs: any) => (
+                <TableRow key={cs.id} hover>
+                  <TableCell sx={{ fontWeight: 700 }}>#{cs.id}</TableCell>
+                  <TableCell>{cs.user_name || `Usuario #${cs.user_id}`}</TableCell>
+                  <TableCell>{cs.opened_at ? new Date(cs.opened_at).toLocaleString('es-VE') : '—'}</TableCell>
+                  <TableCell>{cs.closed_at ? new Date(cs.closed_at).toLocaleString('es-VE') : 'Abierta'}</TableCell>
+                  <TableCell><Chip size="small" label={cs.status} color={cs.status === 'OPEN' ? 'success' : 'default'} /></TableCell>
+                  <TableCell align="right">{fmtMoney(cs.opening_balance || 0)}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800 }}>{fmtMoney(cs.closing_balance || cs.total_sales || 0)}</TableCell>
+                </TableRow>
+              ))}
+              {rows.length === 0 && (
+                <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4 }}>No hay sesiones de caja registradas.</TableCell></TableRow>
+              )}
             </TableBody>
           </Table>
         </TableContainer>
@@ -1373,9 +1959,9 @@ export default function ReportsPage() {
                   <TableCell sx={{ fontWeight: 700 }}>{p.name}</TableCell>
                   <TableCell>{p.start_date} al {p.end_date}</TableCell>
                   <TableCell><Chip size="small" label={p.status} /></TableCell>
-                  <TableCell align="right">${Number(p.total_gross || 0).toFixed(2)}</TableCell>
-                  <TableCell align="right" sx={{ color: 'error.main' }}>${Number(p.total_deductions || 0).toFixed(2)}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800, color: 'success.main' }}>${Number(p.total_net || 0).toFixed(2)}</TableCell>
+                  <TableCell align="right">{fmtMoney(p.total_gross || 0)}</TableCell>
+                  <TableCell align="right" sx={{ color: 'error.main' }}>{fmtMoney(p.total_deductions || 0)}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800, color: 'success.main' }}>{fmtMoney(p.total_net || 0)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -1563,11 +2149,36 @@ export default function ReportsPage() {
         fullWidth 
         sx={{ '& .MuiDialog-paper': { borderRadius: '24px', p: 2 } }}
       >
-        <DialogTitle sx={{ fontWeight: 900, fontSize: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          {currentReport?.title}
-          <IconButton onClick={handleCloseViewer}>
-            <CloseIcon />
-          </IconButton>
+        <DialogTitle sx={{ fontWeight: 900, fontSize: '1.35rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+          <Box>{currentReport?.title}</Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={reportCurrency}
+              onChange={(_, val) => val && setReportCurrency(val)}
+              color="primary"
+            >
+              <ToggleButton value="USD" sx={{ fontWeight: 800, px: 1.5 }}>USD ($)</ToggleButton>
+              <ToggleButton value="VES" sx={{ fontWeight: 800, px: 1.5 }}>Bolívares (VES)</ToggleButton>
+            </ToggleButtonGroup>
+            <TextField
+              size="small"
+              label="Tasa (Bs/$)"
+              type="number"
+              value={rateInput}
+              onChange={(e) => {
+                setRateInput(e.target.value);
+                const v = Number(e.target.value);
+                if (!isNaN(v) && v > 0) setExchangeRate(v);
+              }}
+              sx={{ width: 115 }}
+              slotProps={{ htmlInput: { step: '0.01', min: '0.01' } }}
+            />
+            <IconButton onClick={handleCloseViewer}>
+              <CloseIcon />
+            </IconButton>
+          </Box>
         </DialogTitle>
         <Divider />
         <DialogContent sx={{ minHeight: 400 }}>
@@ -1647,9 +2258,17 @@ export default function ReportsPage() {
           {renderReportContent()}
         </DialogContent>
         <Divider />
-        <DialogActions sx={{ p: 2, gap: 1 }}>
+        <DialogActions sx={{ p: 2, gap: 1, flexWrap: 'wrap' }}>
           <Button onClick={handleCloseViewer} color="inherit" sx={{ fontWeight: 700, textTransform: 'none' }}>
             Cerrar
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<PrintIcon />}
+            onClick={handlePrintPDF}
+            sx={{ fontWeight: 800, borderRadius: '10px', textTransform: 'none', px: 2.5 }}
+          >
+            Imprimir / PDF ({reportCurrency})
           </Button>
           <Button 
             variant="contained" 
@@ -1657,7 +2276,7 @@ export default function ReportsPage() {
             onClick={handleExportCSV}
             sx={{ fontWeight: 800, borderRadius: '10px', textTransform: 'none', px: 3 }}
           >
-            Exportar CSV
+            Exportar CSV ({reportCurrency})
           </Button>
         </DialogActions>
       </Dialog>
