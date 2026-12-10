@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   Box, Typography, Button, Paper, Dialog, DialogTitle, 
   DialogContent, DialogActions, TextField, Grid, MenuItem, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  IconButton, Chip, Autocomplete
+  IconButton, Chip, Autocomplete, Divider
 } from '@mui/material';
 import { 
   Add as AddIcon, 
@@ -17,6 +17,16 @@ import { useNavigate } from 'react-router-dom';
 import api from '../../api/axiosConfig';
 import { useAppStore } from '../../store/useAppStore';
 
+interface PurchaseItemRow {
+  product_id: number;
+  sku: string;
+  name: string;
+  quantity: number;
+  cost_price: number;
+  sale_price: number;
+  is_new?: boolean;
+}
+
 export default function PurchasesPage() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -28,7 +38,44 @@ export default function PurchasesPage() {
   const [ivaWithholding, setIvaWithholding] = useState('0');
   const [islrWithholding, setIslrWithholding] = useState('0');
   const [paymentMethod, setPaymentMethod] = useState('credit');
-  const [items, setItems] = useState<{product_id: number, name: string, quantity: number, cost_price: number}[]>([]);
+  const [currency, setCurrency] = useState<'USD' | 'LOCAL'>('USD');
+  const [exchangeRate, setExchangeRate] = useState(36.5);
+  const [rateInput, setRateInput] = useState('36.5');
+  const [quickSkuInput, setQuickSkuInput] = useState('');
+  const [items, setItems] = useState<PurchaseItemRow[]>([]);
+
+  useEffect(() => {
+    const fetchRate = async () => {
+      try {
+        const res = await api.get('/inventory/exchange-rate');
+        if (res.data?.rate) {
+          setExchangeRate(Number(res.data.rate));
+          setRateInput(String(res.data.rate));
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+    fetchRate();
+  }, []);
+
+  const isVes = currency === 'LOCAL';
+  const fmtMoney = (usdVal: number) =>
+    isVes
+      ? `Bs. ${(usdVal * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : `$${usdVal.toFixed(2)}`;
+
+  const handleManualRateUpdate = async () => {
+    const val = Number(rateInput);
+    if (!isNaN(val) && val > 0 && val !== exchangeRate) {
+      setExchangeRate(val);
+      try {
+        await api.post('/inventory/exchange-rate', { rate: val, provider: 'Manual' });
+      } catch (e) {
+        console.error('Error guardando tasa manual', e);
+      }
+    }
+  };
   
   const queryClient = useQueryClient();
 
@@ -68,8 +115,12 @@ export default function PurchasesPage() {
     mutationFn: (newPurchase: any) => api.post('/purchases/', newPurchase),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['purchases'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
       setOpen(false);
       resetForm();
+    },
+    onError: (err: any) => {
+      alert(err.response?.data?.detail || 'Error al registrar la compra');
     },
   });
 
@@ -82,6 +133,8 @@ export default function PurchasesPage() {
     setIvaWithholding('0');
     setIslrWithholding('0');
     setPaymentMethod('credit');
+    setCurrency('USD');
+    setQuickSkuInput('');
     setItems([]);
   };
 
@@ -238,7 +291,59 @@ export default function PurchasesPage() {
   };
 
   const addItem = () => {
-    setItems([...items, { product_id: 0, name: '', quantity: 1, cost_price: 0 }]);
+    setItems([...items, { product_id: 0, sku: '', name: '', quantity: 1, cost_price: 0, sale_price: 0, is_new: true }]);
+  };
+
+  const handleQuickSkuAdd = () => {
+    const cleanSku = quickSkuInput.trim();
+    if (!cleanSku) return;
+    const found = products.find(
+      (p: any) =>
+        (p.sku || '').trim().toLowerCase() === cleanSku.toLowerCase() ||
+        (p.barcode || '').trim().toLowerCase() === cleanSku.toLowerCase()
+    );
+    if (found) {
+      const existingIdx = items.findIndex((it) => it.product_id === found.id);
+      if (existingIdx >= 0) {
+        const updated = [...items];
+        updated[existingIdx] = { ...updated[existingIdx], quantity: Number(updated[existingIdx].quantity || 0) + 1 };
+        setItems(updated);
+      } else {
+        setItems([
+          ...items,
+          {
+            product_id: found.id,
+            sku: found.sku || cleanSku,
+            name: found.name || '',
+            quantity: 1,
+            cost_price: Number(found.cost || 0),
+            sale_price: Number(found.price || 0),
+            is_new: false,
+          },
+        ]);
+      }
+    } else {
+      const existingNewIdx = items.findIndex((it) => it.product_id === 0 && it.sku.trim().toLowerCase() === cleanSku.toLowerCase());
+      if (existingNewIdx >= 0) {
+        const updated = [...items];
+        updated[existingNewIdx] = { ...updated[existingNewIdx], quantity: Number(updated[existingNewIdx].quantity || 0) + 1 };
+        setItems(updated);
+      } else {
+        setItems([
+          ...items,
+          {
+            product_id: 0,
+            sku: cleanSku,
+            name: '',
+            quantity: 1,
+            cost_price: 0,
+            sale_price: 0,
+            is_new: true,
+          },
+        ]);
+      }
+    }
+    setQuickSkuInput('');
   };
 
   const removeItem = (index: number) => {
@@ -249,30 +354,58 @@ export default function PurchasesPage() {
     const newItems = [...items];
     if (field === 'product_id') {
       const prod = products.find((p: any) => p.id === value);
-      newItems[index] = { ...newItems[index], product_id: value, name: prod?.name || '', cost_price: prod?.cost || 0 };
+      if (prod) {
+        newItems[index] = {
+          ...newItems[index],
+          product_id: value,
+          sku: prod.sku || '',
+          name: prod.name || '',
+          cost_price: Number(prod.cost || 0),
+          sale_price: Number(prod.price || 0),
+          is_new: false,
+        };
+      } else {
+        newItems[index] = { ...newItems[index], product_id: 0, is_new: true };
+      }
     } else {
       newItems[index] = { ...newItems[index], [field]: value };
     }
     setItems(newItems);
   };
 
-  const calculateTotal = () => items.reduce((acc, item) => acc + (item.quantity * item.cost_price), 0);
+  const calculateSubtotalUsd = () => items.reduce((acc, item) => acc + (Number(item.quantity || 0) * Number(item.cost_price || 0)), 0);
+  const calculateTaxUsd = () => calculateSubtotalUsd() * 0.16;
+  const calculateTotalUsd = () => calculateSubtotalUsd() + calculateTaxUsd();
 
   const handleSubmit = () => {
     if (!supplierId || !warehouseId || items.length === 0) return;
+    const invalidItem = items.find(
+      (it) => Number(it.quantity) <= 0 || (it.product_id <= 0 && (!it.sku.trim() || !it.name.trim()))
+    );
+    if (invalidItem) {
+      alert('Cada línea debe tener cantidad > 0 y producto existente o SKU + Nombre para crearlo.');
+      return;
+    }
+    const rawIva = parseFloat(ivaWithholding) || 0;
+    const rawIslr = parseFloat(islrWithholding) || 0;
     createMutation.mutate({
       supplier_id: Number(supplierId),
       warehouse_id: Number(warehouseId),
       reference: reference || invoiceNumber,
       invoice_number: invoiceNumber,
       control_number: controlNumber,
-      iva_withholding: parseFloat(ivaWithholding) || 0,
-      islr_withholding: parseFloat(islrWithholding) || 0,
+      currency,
+      exchange_rate: exchangeRate,
+      iva_withholding: isVes && exchangeRate > 0 ? Number((rawIva / exchangeRate).toFixed(4)) : rawIva,
+      islr_withholding: isVes && exchangeRate > 0 ? Number((rawIslr / exchangeRate).toFixed(4)) : rawIslr,
       payment_method: paymentMethod,
       details: items.map(item => ({
-        product_id: item.product_id,
-        quantity: item.quantity,
-        cost_price: item.cost_price
+        product_id: item.product_id > 0 ? item.product_id : null,
+        sku: item.sku.trim() || null,
+        name: item.name.trim() || null,
+        sale_price: item.sale_price > 0 ? Number(item.sale_price.toFixed(4)) : null,
+        quantity: Number(item.quantity),
+        cost_price: Number(Number(item.cost_price).toFixed(4)),
       }))
     });
   };
@@ -367,7 +500,18 @@ export default function PurchasesPage() {
                   <TableCell>
                     <Chip label={row.status} size="small" color={row.status === 'COMPLETED' ? 'success' : 'default'} sx={{ fontWeight: 700, borderRadius: '6px' }} />
                   </TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 800 }}>${Number(row.total || 0).toFixed(2)}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 800 }}>
+                    {row.currency === 'LOCAL' || row.currency === 'VES'
+                      ? (
+                        <>
+                          Bs. {(Number(row.total || 0) * Number(row.exchange_rate || exchangeRate)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 500 }}>
+                            Ref: ${Number(row.total || 0).toFixed(2)}
+                          </Typography>
+                        </>
+                      )
+                      : `$${Number(row.total || 0).toFixed(2)}`}
+                  </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700, color: Number(row.iva_withholding || 0) > 0 ? 'secondary.main' : 'text.disabled' }}>
                     ${Number(row.iva_withholding || 0).toFixed(2)}
                   </TableCell>
@@ -482,7 +626,7 @@ export default function PurchasesPage() {
             </Grid>
             <Grid size={{ xs: 12, md: 3 }}>
               <TextField
-                label="Retención IVA (Bs/USD)"
+                label={`Retención IVA (${isVes ? 'Bs.' : '$'})`}
                 fullWidth
                 type="number"
                 placeholder="0.00"
@@ -493,7 +637,7 @@ export default function PurchasesPage() {
             </Grid>
             <Grid size={{ xs: 12, md: 3 }}>
               <TextField
-                label="Retención ISLR (Bs/USD)"
+                label={`Retención ISLR (${isVes ? 'Bs.' : '$'})`}
                 fullWidth
                 type="number"
                 placeholder="0.00"
@@ -502,16 +646,68 @@ export default function PurchasesPage() {
                 slotProps={{ htmlInput: { step: '0.01' } }}
               />
             </Grid>
+            <Grid size={{ xs: 12, md: 6 }}>
+              <TextField
+                select
+                label="Moneda de la Factura"
+                fullWidth
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value as 'USD' | 'LOCAL')}
+              >
+                <MenuItem value="USD">Divisas (USD $)</MenuItem>
+                <MenuItem value="LOCAL">Bolívares (VES Bs.)</MenuItem>
+              </TextField>
+            </Grid>
+            <Grid size={{ xs: 12, md: 6 }}>
+              <TextField
+                label="Tasa de Cambio (Bs / $)"
+                fullWidth
+                type="number"
+                value={rateInput}
+                onChange={(e) => setRateInput(e.target.value)}
+                onBlur={handleManualRateUpdate}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleManualRateUpdate();
+                }}
+                slotProps={{ htmlInput: { step: '0.01', min: '0.01' } }}
+              />
+            </Grid>
           </Grid>
 
-          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>Artículos del Pedido</Typography>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, mb: 2 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+              Artículos de la Factura (crea o actualiza automáticamente por SKU)
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+              <TextField
+                size="small"
+                label="Escanear / escribir SKU + Enter"
+                placeholder="Ej: SKU-001"
+                value={quickSkuInput}
+                onChange={(e) => setQuickSkuInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleQuickSkuAdd();
+                  }
+                }}
+                sx={{ width: 250 }}
+              />
+              <Button variant="outlined" size="small" onClick={handleQuickSkuAdd} sx={{ height: 40, fontWeight: 700 }}>
+                Añadir SKU
+              </Button>
+            </Box>
+          </Box>
+
           <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 3 }}>
             <Table size="small">
               <TableHead sx={{ bgcolor: 'action.hover' }}>
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 600 }}>Producto</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }} align="right">Cantidad</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }} align="right">Precio de Costo</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>SKU / Estado</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>Producto (Nombre)</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }} align="right">Cant.</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }} align="right">Costo ({isVes ? 'Bs.' : '$'})</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }} align="right">P. Venta ({isVes ? 'Bs.' : '$'})</TableCell>
                   <TableCell sx={{ fontWeight: 600 }} align="right">Subtotal</TableCell>
                   <TableCell align="center"></TableCell>
                 </TableRow>
@@ -519,31 +715,63 @@ export default function PurchasesPage() {
               <TableBody>
                 {items.map((item, index) => (
                   <TableRow key={index}>
-                    <TableCell sx={{ minWidth: 200 }}>
-                      <Autocomplete
-                        options={products}
-                        getOptionLabel={(option: any) => `${option.sku || ''} - ${option.name || ''}`}
-                        value={products.find((p: any) => p.id === item.product_id) || null}
-                        onChange={(_, newValue) => updateItem(index, 'product_id', newValue ? newValue.id : 0)}
-                        renderInput={(params) => (
-                          <TextField 
-                            {...params} 
-                            variant="standard" 
-                            size="small" 
-                            placeholder="Buscar producto..." 
-                            fullWidth 
+                    <TableCell sx={{ minWidth: 135 }}>
+                      {item.is_new ? (
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.4 }}>
+                          <TextField
+                            size="small"
+                            variant="standard"
+                            placeholder="SKU nuevo"
+                            value={item.sku}
+                            onChange={(e) => updateItem(index, 'sku', e.target.value)}
                           />
-                        )}
-                      />
+                          <Chip label="Nuevo" size="small" color="info" sx={{ height: 18, fontSize: '0.65rem', width: 'fit-content' }} />
+                        </Box>
+                      ) : (
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.4 }}>
+                          <Typography variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                            {item.sku}
+                          </Typography>
+                          <Chip label="Actualizar" size="small" color="success" sx={{ height: 18, fontSize: '0.65rem', width: 'fit-content' }} />
+                        </Box>
+                      )}
+                    </TableCell>
+                    <TableCell sx={{ minWidth: 210 }}>
+                      {item.is_new && item.sku ? (
+                        <TextField
+                          size="small"
+                          variant="standard"
+                          fullWidth
+                          placeholder="Nombre del nuevo producto..."
+                          value={item.name}
+                          onChange={(e) => updateItem(index, 'name', e.target.value)}
+                        />
+                      ) : (
+                        <Autocomplete
+                          options={products}
+                          getOptionLabel={(option: any) => `${option.sku || ''} - ${option.name || ''}`}
+                          value={products.find((p: any) => p.id === item.product_id) || null}
+                          onChange={(_, newValue) => updateItem(index, 'product_id', newValue ? newValue.id : 0)}
+                          renderInput={(params) => (
+                            <TextField 
+                              {...params} 
+                              variant="standard" 
+                              size="small" 
+                              placeholder="Buscar producto existente..." 
+                              fullWidth 
+                            />
+                          )}
+                        />
+                      )}
                     </TableCell>
                     <TableCell align="right">
                       <TextField
                         type="number"
                         size="small"
                         variant="standard"
-                        sx={{ width: 80 }}
+                        sx={{ width: 65 }}
                         value={item.quantity}
-                        onChange={(e) => updateItem(index, 'quantity', parseFloat(e.target.value))}
+                        onChange={(e) => updateItem(index, 'quantity', parseFloat(e.target.value) || 0)}
                       />
                     </TableCell>
                     <TableCell align="right">
@@ -551,14 +779,30 @@ export default function PurchasesPage() {
                         type="number"
                         size="small"
                         variant="standard"
-                        sx={{ width: 100 }}
-                        value={item.cost_price}
-                        onChange={(e) => updateItem(index, 'cost_price', parseFloat(e.target.value))}
+                        sx={{ width: 90 }}
+                        value={isVes ? Number((item.cost_price * exchangeRate).toFixed(2)) : item.cost_price}
+                        onChange={(e) => {
+                          const raw = parseFloat(e.target.value) || 0;
+                          updateItem(index, 'cost_price', isVes && exchangeRate > 0 ? raw / exchangeRate : raw);
+                        }}
                       />
                     </TableCell>
                     <TableCell align="right">
-                      <Typography sx={{ fontWeight: 600 }}>
-                        ${(item.quantity * item.cost_price).toFixed(2)}
+                      <TextField
+                        type="number"
+                        size="small"
+                        variant="standard"
+                        sx={{ width: 90 }}
+                        value={isVes ? Number((item.sale_price * exchangeRate).toFixed(2)) : item.sale_price}
+                        onChange={(e) => {
+                          const raw = parseFloat(e.target.value) || 0;
+                          updateItem(index, 'sale_price', isVes && exchangeRate > 0 ? raw / exchangeRate : raw);
+                        }}
+                      />
+                    </TableCell>
+                    <TableCell align="right">
+                      <Typography sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {fmtMoney(Number(item.quantity || 0) * Number(item.cost_price || 0))}
                       </Typography>
                     </TableCell>
                     <TableCell align="center">
@@ -570,8 +814,8 @@ export default function PurchasesPage() {
                 ))}
                 {items.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>
-                      No hay artículos añadidos. Haz clic en el botón de abajo para agregar productos.
+                    <TableCell colSpan={7} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                      No hay artículos añadidos. Escanea o escribe un SKU arriba, o haz clic en "Agregar Fila".
                     </TableCell>
                   </TableRow>
                 )}
@@ -584,16 +828,29 @@ export default function PurchasesPage() {
             onClick={addItem} 
             sx={{ mt: 2 }}
           >
-            Agregar Producto
+            Agregar Fila Manual
           </Button>
 
-          <Box sx={{ mt: 4, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1 }}>
-            <Box sx={{ display: 'flex', gap: 4 }}>
-              <Typography color="text.secondary">Monto Total:</Typography>
+          <Divider sx={{ my: 2 }} />
+
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 0.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              Subtotal: <strong>{fmtMoney(calculateSubtotalUsd())}</strong>
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              IVA (16%): <strong>{fmtMoney(calculateTaxUsd())}</strong>
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 3, alignItems: 'baseline', mt: 0.5 }}>
+              <Typography color="text.secondary" sx={{ fontWeight: 700 }}>Total Compra:</Typography>
               <Typography variant="h5" sx={{ fontWeight: 800, color: 'primary.main' }}>
-                ${calculateTotal().toFixed(2)}
+                {fmtMoney(calculateTotalUsd())}
               </Typography>
             </Box>
+            <Typography variant="caption" color="text.secondary">
+              {isVes
+                ? `Referencia: $${calculateTotalUsd().toFixed(2)} (Tasa: ${exchangeRate.toFixed(2)})`
+                : `Equivalente: Bs. ${(calculateTotalUsd() * exchangeRate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+            </Typography>
           </Box>
         </DialogContent>
         <DialogActions sx={{ p: 3 }}>
